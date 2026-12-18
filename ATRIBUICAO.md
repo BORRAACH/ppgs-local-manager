@@ -27,8 +27,11 @@ tabela; ao incluir ou trocar um arquivo, atualize a linha dele.
 | `recursos/fontes/JetBrainsMono-Regular.ttf` | JetBrains Mono, via PdfCraft | OFL 1.1 | `e6fd0d7e91550b3ed2b735d4312474362c4716edc4fc0577a0f61ed782d5aed1` |
 | `recursos/icones/archive.svg` | Lucide 1.94.0 | ISC | `78c732e34e232db63af06a2330b4448045cfdf49b48b59f2d31922df54c7bb17` |
 | `recursos/icones/arrow-down-to-line.svg` | Lucide 1.94.0 | ISC | `d44032ba6c8d27fa6b1589831a4cf5e22acf3b1e7bb7852913c1bf323b1fd7de` |
+| `recursos/icones/arrow-right-to-line.svg` | Lucide 1.94.0 | ISC | `afcf1bab89107f5c96bd4deb2261e108b2638693b9fcb90bd9ecde2676077ede` |
 | `recursos/icones/boxes.svg` | Lucide 1.94.0 | ISC | `89bfb37efe6fb50b35f3c5da15c5727873b8626a4dfb76584ad382bd550c0b19` |
 | `recursos/icones/check.svg` | Lucide 1.94.0 | ISC | `7f33acc9a77a61659531044525fc008edebe215bf4dcf1c789c8674ad3277db0` |
+| `recursos/icones/chevron-down.svg` | Lucide 1.94.0 | ISC | `66ea878e72ed3488bb3b464c39dfdccee8d1f78e560dccea40e5e12da0e87e87` |
+| `recursos/icones/chevron-up.svg` | Lucide 1.94.0 | ISC | `d09f13fcbef3c493ead7e4663b5ee91804fec38d5edb5e7cc3acfbd547641cf4` |
 | `recursos/icones/circle-check.svg` | Lucide 1.94.0 | ISC | `9711e045a5999f8a3b0782eb88e09b04e0559bc7b379dcc0a4ae645223e10345` |
 | `recursos/icones/circle-stop.svg` | Lucide 1.94.0 | ISC | `f16e7a8627b8f16a300336948547701c6bdc1ea58a97a8e6b4ec6ba269683d89` |
 | `recursos/icones/circle-x.svg` | Lucide 1.94.0 | ISC | `bcd8788901e6f29e1b231a81ba5e707d083d06cb4848a28f29407fab4f8e0b64` |
@@ -37,8 +40,12 @@ tabela; ao incluir ou trocar um arquivo, atualize a linha dele.
 | `recursos/icones/copy.svg` | Lucide 1.94.0 | ISC | `ea80e566c7a12628a447cb53179b19aea4f60b9143e2becd0d0f20bf260e5718` |
 | `recursos/icones/download.svg` | Lucide 1.94.0 | ISC | `3daeee13ded5a3afa2198b1bb4e2262d163922f97d96ac6ff9953e8ed4fe039d` |
 | `recursos/icones/eraser.svg` | Lucide 1.94.0 | ISC | `838d4355dd49340523c38a22a2d23f1aca72ef42f8eba79f6a0c84bf6e27b929` |
+| `recursos/icones/file-plus.svg` | Lucide 1.94.0 | ISC | `bbcf862a2a4425baa8a5bda39c7f16ec1d283816a3db77baf84f2e8766dd223e` |
+| `recursos/icones/file-text.svg` | Lucide 1.94.0 | ISC | `52ca55846c202335fb870c8aa23e9345630ec10489303756d62e750f7109605c` |
 | `recursos/icones/flask-conical.svg` | Lucide 1.94.0 | ISC | `a2ce857c159bef4c128a6d9f0b6dcbd6504ecf1a2a670ee220efd14fd032b561` |
 | `recursos/icones/folder-open.svg` | Lucide 1.94.0 | ISC | `ee57452b40e71df310214091dd9da1941a397c83197b8ff8d7ae66dd4242578b` |
+| `recursos/icones/folder-search.svg` | Lucide 1.94.0 | ISC | `ddcdf0c312320d13a9e327793e73c3a056309e91da1ca630fe1531db81aed247` |
+| `recursos/icones/folder.svg` | Lucide 1.94.0 | ISC | `f0d92b94b797a8ab7d4c4ae33c3236c47f64068351b4e14bdb5014ee42898a39` |
 | `recursos/icones/git-branch-plus.svg` | Lucide 1.94.0 | ISC | `22f7efce48be69dbdc2dd6aa1c9d46e5201d1bf4a25d2b63e708f7e00efa5c0d` |
 | `recursos/icones/git-branch.svg` | Lucide 1.94.0 | ISC | `041f04acc8f92657b849540f0440e2e85d0df0b8da2365611e81b9bebfafc4eb` |
 | `recursos/icones/git-commit-horizontal.svg` | Lucide 1.94.0 | ISC | `ca299006eb3a4f6f0d1852212370a8125ba8194429e15c5b571c7f4edabcd49c` |
@@ -56,10 +63,12 @@ tabela; ao incluir ou trocar um arquivo, atualize a linha dele.
 | `recursos/icones/moon.svg` | Lucide 1.94.0 | ISC | `205b959e940d5841f0ce1d09c933153da9d9c94130a54d5cc0c68c2af1d403da` |
 | `recursos/icones/package.svg` | Lucide 1.94.0 | ISC | `69d6bc7650d26c4d24dd55eb22791607b982ce7637073944c256f1f61575509d` |
 | `recursos/icones/panel-left.svg` | Lucide 1.94.0 | ISC | `029f67b9e3eeb7ddf7c7c499b174c50388725e8ea50d4ea59ed7dbaf8d61cb82` |
+| `recursos/icones/pencil.svg` | Lucide 1.94.0 | ISC | `7e1ca7a6f5c1eb949671df762f2baadd32f5bd841d43153c3a15279af7d78d0c` |
 | `recursos/icones/play.svg` | Lucide 1.94.0 | ISC | `d7c34786135922a92b6896f6c2384ceeb0346afbf6041dc79982011411409833` |
 | `recursos/icones/plus.svg` | Lucide 1.94.0 | ISC | `7f6af73bf1ff6c4bca3f18351c8d1bdec6749c0c2530c4de5da85d520c21df17` |
 | `recursos/icones/refresh-cw.svg` | Lucide 1.94.0 | ISC | `2e10dd403c85a24f163d59fc6151aa21147fe9402e1305dfc8979208caee8944` |
 | `recursos/icones/rotate-cw.svg` | Lucide 1.94.0 | ISC | `ddcfe6d87240475946935e77411cd4d15a06f3d28a9b921bafed224ebe953668` |
+| `recursos/icones/save.svg` | Lucide 1.94.0 | ISC | `ee9d56a7fec4b20dd6689546d41f68219ea8cbd67f99bd17a1bdaff5be6edb53` |
 | `recursos/icones/scroll-text.svg` | Lucide 1.94.0 | ISC | `57739b59816cedf5b2fd92559784431ce59f3d14eb77eabb659591b6789e223d` |
 | `recursos/icones/search.svg` | Lucide 1.94.0 | ISC | `283d371c2e433817bb9c0c8310caa6c77fa4177c0f4f1168d9c83b97af7389dc` |
 | `recursos/icones/server.svg` | Lucide 1.94.0 | ISC | `f7bea54b609dc488f3b848995014041846b2443fd2a880653e9e583d7a034f61` |
