@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*", "xtask"]
+default-members = ["apps/gerenciador"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+ppgs-dominio = { path = "crates/dominio" }
+ppgs-aplicacao = { path = "crates/aplicacao" }
+ppgs-infra = { path = "crates/infra" }
+ppgs-ui = { path = "crates/ui" }
+
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+sha2 = "0.10"
+clap = { version = "4", features = ["derive"] }
+log = "0.4"
+# Enviar sinais a processos sem `unsafe`; já vinha com o eframe.
+rustix = { version = "1", features = ["process"] }
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+tempfile = "3"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+# Interface: egui oficial, do crates.io (docs/adr/0001).
+egui = { version = "0.38", default-features = false }
+egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
+eframe = { version = "0.38", default-features = false }
+egui_kittest = "0.38"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+too_many_arguments = "deny"
+wildcard_imports = "deny"
+disallowed_methods = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
+# egui sem otimização fica lento demais para usar em desenvolvimento.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"

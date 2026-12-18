@@ -1,0 +1,12 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+# Cores só nascem em crates/ui/src/tema.rs; fora dele, use `Tokens`.
+disallowed-methods = [
+    { path = "egui::Color32::from_rgb", reason = "use um token de crates/ui/src/tema.rs", allow-invalid = true },
+    { path = "egui::Color32::from_rgba_unmultiplied", reason = "use um token de crates/ui/src/tema.rs", allow-invalid = true },
+    { path = "egui::Color32::from_black_alpha", reason = "use um token de crates/ui/src/tema.rs", allow-invalid = true },
+    { path = "egui::Color32::from_gray", reason = "use um token de crates/ui/src/tema.rs", allow-invalid = true },
+]
