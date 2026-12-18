@@ -1,12 +1,12 @@
 //! A diferença do arquivo aberto, linha a linha.
 
-use egui::{Color32, Frame, Margin, RichText, ScrollArea, Ui};
+use egui::{Align, Color32, Frame, Layout, Margin, RichText, ScrollArea, Ui, vec2};
 
-use crate::app::Cena;
-use crate::componentes::vazio;
+use crate::app::{Cena, Intencao};
+use crate::componentes::{Estilo, botao, vazio};
 use crate::tema::{Tokens, media, mono};
 
-pub fn mostrar(ui: &mut Ui, cena: &Cena<'_>) {
+pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
     let git = cena.sessao.projeto_ativo().and_then(|p| cena.sessao.git(&p.id));
     let Some(diferenca) = git.and_then(|g| g.diferenca.as_ref()) else {
         vazio(ui, "copy", "Nenhum arquivo aberto", "Escolha um arquivo da lista para ver o que mudou nele.");
@@ -16,7 +16,14 @@ pub fn mostrar(ui: &mut Ui, cena: &Cena<'_>) {
     Frame::new().inner_margin(Margin::symmetric(16, 8)).show(ui, |ui| {
         let lado = if diferenca.arquivo.da_fila { "na fila" } else { "fora da fila" };
         let nome = format!("{} ({lado})", diferenca.arquivo.caminho.display());
-        ui.add(egui::Label::new(RichText::new(nome).font(media(13.0))).truncate());
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), 30.0), Layout::right_to_left(Align::Center), |ui| {
+            if botao(ui, Some("file-text"), "Abrir no editor", Estilo::Plano, None).clicked() {
+                cena.intencoes.push(Intencao::AbrirNoEditor(diferenca.arquivo.caminho.clone(), None));
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(nome).font(media(13.0))).truncate());
+            });
+        });
     });
     let texto = match &diferenca.texto {
         None => return,

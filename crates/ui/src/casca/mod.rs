@@ -9,14 +9,14 @@ mod paleta;
 mod titulo;
 
 pub use avisos::Avisos;
-pub use paleta::Paleta;
+pub use paleta::{Paleta, simples};
 
 use egui::{CentralPanel, Frame, Margin, Panel, Ui};
 
 use crate::app::{Cena, ModoDoProjeto};
 use crate::tema::Tokens;
 
-/// O Git usa a largura toda: a lista e a diferença ficam lado a lado.
+/// O Git e o editor usam a largura toda: a lista e o arquivo ficam lado a lado.
 fn com_detalhes(cena: &Cena<'_>) -> bool {
     let em_execucao = cena.visao.modo_do_projeto == ModoDoProjeto::Execucao;
     cena.sessao.ativo().is_some() || (em_execucao && cena.sessao.projeto_ativo().is_some())

@@ -10,6 +10,7 @@ mod componentes;
 mod fontes;
 mod guarda;
 mod icones;
+mod sintaxe;
 mod telas;
 mod tema;
 

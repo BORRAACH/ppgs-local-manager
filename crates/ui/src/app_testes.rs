@@ -13,6 +13,9 @@ use ppgs_dominio::{AntesDoCommit, Estado, Execucao, ExecucaoLocal, Imagem, Limit
 
 use super::*;
 
+#[path = "app_testes_do_editor.rs"]
+mod editor;
+
 struct Projetos;
 impl RepositorioDeProjetos for Projetos {
     fn listar(&self) -> Vec<Result<Projeto, ProjetoComDefeito>> {
@@ -619,6 +622,7 @@ fn capturas() {
         digitar(&mut janela, "outra senha");
         fotografar(&mut janela, &format!("senha-{sufixo}"));
     }
+    editor::capturas(&fotografar);
     let motor = Arc::new(MotorFalso::novo());
     motor.falhar_em(Falha::Verificar);
     let mut sem_docker = janela(&motor, Tema::Claro);

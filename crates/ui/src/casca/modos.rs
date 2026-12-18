@@ -24,10 +24,11 @@ pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
             }
         } else if cena.sessao.projeto_ativo().is_some() {
             ui.separator();
-            // Pelo comando: ver o Git também o relê.
+            // Pelo comando: ver o Git ou o editor também os relê.
             for (modo, texto, id) in [
                 (ModoDoProjeto::Execucao, "Execução", IdComando::VerExecucao),
                 (ModoDoProjeto::Git, "Git", IdComando::VerGit),
+                (ModoDoProjeto::Editor, "Editor", IdComando::VerEditor),
             ] {
                 if aba(ui, texto, cena.visao.modo_do_projeto == modo) {
                     cena.pedir(Intencao::Comando(id));

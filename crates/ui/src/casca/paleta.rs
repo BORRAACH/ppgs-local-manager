@@ -15,7 +15,7 @@ pub struct Paleta {
 }
 
 /// Sem acento e em minúsculas: "instancia" acha "Instância".
-fn simples(texto: &str) -> String {
+pub fn simples(texto: &str) -> String {
     texto
         .to_lowercase()
         .chars()

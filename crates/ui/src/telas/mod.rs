@@ -1,13 +1,17 @@
 //! O conteúdo do centro da janela.
 
+mod editor;
 mod execucao;
 mod git;
 mod inicio;
 mod instancias;
 mod logs;
 
+pub use editor::{Foco, Lateral, VisaoDoEditor};
 pub use git::VisaoDoGit;
 pub use logs::VisaoDoLog;
+
+use std::path::Path;
 
 use egui::{Margin, ScrollArea, Ui};
 
@@ -19,6 +23,7 @@ pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
         match cena.visao.modo_do_projeto {
             ModoDoProjeto::Execucao => execucao::mostrar(ui, cena),
             ModoDoProjeto::Git => git::mostrar(ui, cena),
+            ModoDoProjeto::Editor => editor::mostrar(ui, cena),
         }
         return;
     }
@@ -53,6 +58,12 @@ fn colunas(ui: &Ui, minimo: f32) -> (usize, f32) {
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "é um número pequeno e positivo")]
     let n = (((total + vao) / (minimo + vao)).floor().max(1.0)) as usize;
     (n, (total + vao) / n as f32 - vao)
+}
+
+/// O nome de um arquivo e a pasta em que ele está, para uma lista.
+fn nome_e_pasta(caminho: &Path) -> (String, String) {
+    let nome = caminho.file_name().unwrap_or(caminho.as_os_str()).to_string_lossy().into_owned();
+    (nome, caminho.parent().map(|p| p.display().to_string()).unwrap_or_default())
 }
 
 /// Uma data local, curta; vazia se não fizer sentido.

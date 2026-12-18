@@ -2,6 +2,8 @@
 //! confirmar o que não tem volta. O da senha da chave SSH não é aberto pelo usuário: vem
 //! de uma operação de Git que espera por ela.
 
+use std::path::Path;
+
 use egui::{Align, Context, Frame, Id, Key, Layout, Margin, Modal, ModalResponse, Modifiers, RichText, Ui};
 use ppgs_aplicacao::catalogo::Matiz;
 use ppgs_aplicacao::{PedidoDeSenha, Senha, Sessao};
@@ -34,6 +36,10 @@ pub fn mostrar(ctx: &Context, cena: &mut Cena<'_>) {
         Dialogo::NovaBranch(nome) => nova_branch(ui, cena.sessao, nome),
         Dialogo::Guardar(mensagem) => guardar(ui, cena.sessao, mensagem),
         Dialogo::ConfirmarGit(operacao) => confirmar_git(ui, cena.sessao, operacao),
+        Dialogo::NovoArquivo(caminho) => novo_arquivo(ui, cena.sessao, caminho),
+        Dialogo::IrParaLinha(linha) => ir_para_linha(ui, cena.sessao, linha),
+        Dialogo::FecharSemSalvar(arquivo) => fechar_sem_salvar(ui, arquivo),
+        Dialogo::SairSemSalvar => sair_sem_salvar(ui, cena.sessao),
     });
     let fechou = janela.should_close();
     match janela.inner {
@@ -228,12 +234,7 @@ fn confirmar_git(ui: &mut Ui, sessao: &Sessao, operacao: &OperacaoGit) -> Saida 
     ui.add_space(6.0);
     match operacao {
         OperacaoGit::Descartar(arquivos) => {
-            for arquivo in arquivos.iter().take(ARQUIVOS_LISTADOS) {
-                caminho(ui, &arquivo.display().to_string());
-            }
-            if let Some(resto) = arquivos.len().checked_sub(ARQUIVOS_LISTADOS).filter(|n| *n > 0) {
-                suave(ui, &format!("… e mais {resto}"));
-            }
+            listar(ui, arquivos.iter().map(|a| a.display().to_string()));
         }
         OperacaoGit::ApagarGuardado(hash) => {
             let guardado = sessao.repositorio().and_then(|r| r.guardados.iter().find(|g| &g.hash == hash));
@@ -246,6 +247,65 @@ fn confirmar_git(ui: &mut Ui, sessao: &Sessao, operacao: &OperacaoGit) -> Saida 
     ui.add_space(16.0);
     let motivo = sessao.motivo_de(operacao);
     rodape(ui, acao, Estilo::Perigo, Enter::Ignorado, motivo.as_deref(), || Intencao::GitConfirmado(operacao.clone()))
+}
+
+fn listar(ui: &mut Ui, arquivos: impl ExactSizeIterator<Item = String>) {
+    let quantos = arquivos.len();
+    arquivos.take(ARQUIVOS_LISTADOS).for_each(|arquivo| caminho(ui, &arquivo));
+    if let Some(resto) = quantos.checked_sub(ARQUIVOS_LISTADOS).filter(|n| *n > 0) {
+        suave(ui, &format!("… e mais {resto}"));
+    }
+}
+
+fn novo_arquivo(ui: &mut Ui, sessao: &Sessao, arquivo: &mut String) -> Saida {
+    titulo(ui, "Novo arquivo", 18.0);
+    suave(ui, "O caminho é a partir da pasta do projeto. As pastas que faltarem são criadas.");
+    ui.add_space(8.0);
+    let enter = um_texto(ui, arquivo, "Caminho do arquivo", "ex.: utils/precos.py");
+    ui.add_space(14.0);
+    let motivo = sessao.motivo_para_criar(arquivo);
+    rodape(ui, "Criar", Estilo::Principal, enter, motivo.as_deref(), || Intencao::CriarArquivo(arquivo.clone()))
+}
+
+fn ir_para_linha(ui: &mut Ui, sessao: &Sessao, linha: &mut String) -> Saida {
+    let documento = sessao.editor_ativo().and_then(|e| e.ativo());
+    let Some((documento, aberto)) = documento.and_then(|d| Some((d, d.aberto()?))) else { return Saida::Cancelar };
+    titulo(ui, "Ir para linha", 18.0);
+    let linhas = aberto.texto().matches('\n').count() + 1;
+    suave(ui, &format!("O arquivo vai da linha 1 à {linhas}."));
+    ui.add_space(8.0);
+    let enter = um_texto(ui, linha, "Número da linha", "ex.: 120");
+    ui.add_space(14.0);
+    let numero = linha.trim().parse().ok().filter(|n| (1..=linhas).contains(n));
+    let motivo = numero.is_none().then(|| format!("Digite um número de 1 a {linhas}"));
+    rodape(ui, "Ir", Estilo::Principal, enter, motivo.as_deref(), || {
+        Intencao::AbrirNoEditor(documento.caminho.clone(), numero)
+    })
+}
+
+fn fechar_sem_salvar(ui: &mut Ui, arquivo: &Path) -> Saida {
+    titulo(ui, "Fechar sem salvar?", 18.0);
+    suave(ui, "O que você escreveu neste arquivo desde a última vez que o salvou se perde.");
+    ui.add_space(6.0);
+    caminho(ui, &arquivo.display().to_string());
+    ui.add_space(6.0);
+    alerta(ui, "Não dá para desfazer.");
+    ui.add_space(16.0);
+    let intencao = || Intencao::FecharSemSalvar(arquivo.to_path_buf());
+    rodape(ui, "Fechar sem salvar", Estilo::Perigo, Enter::Ignorado, None, intencao)
+}
+
+fn sair_sem_salvar(ui: &mut Ui, sessao: &Sessao) -> Saida {
+    let arquivos = sessao.nao_salvos();
+    titulo(ui, "Sair sem salvar?", 18.0);
+    suave(ui, "O que você escreveu nestes arquivos se perde.");
+    ui.add_space(6.0);
+    let nome = |id| sessao.projeto(id).map_or(id.como_str(), |p| p.nome.as_str()).to_owned();
+    listar(ui, arquivos.iter().map(|(projeto, arquivo)| format!("{}: {}", nome(projeto), arquivo.display())));
+    ui.add_space(6.0);
+    alerta(ui, "Não dá para desfazer.");
+    ui.add_space(16.0);
+    rodape(ui, "Sair sem salvar", Estilo::Perigo, Enter::Ignorado, None, || Intencao::SairSemSalvar)
 }
 
 /// O campo principal de um diálogo, já com o cursor. Diz se Enter o confirmou.

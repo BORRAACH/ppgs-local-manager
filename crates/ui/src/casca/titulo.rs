@@ -1,13 +1,13 @@
 //! A faixa de cima: início, uma aba por sandbox ou projeto aberto, a situação do Docker e o tema.
 
-use egui::{Align, Align2, CornerRadius, Layout, Rect, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
+use egui::{Align, Align2, CornerRadius, Layout, Role, ScrollArea, Sense, Ui, WidgetInfo, pos2, vec2};
 use ppgs_aplicacao::{Aba, IdComando, Sessao, SituacaoDoMotor};
 use ppgs_dominio::{Estado, Sandbox};
 
 use crate::app::{Cena, Intencao};
-use crate::componentes::{self, Estilo, botao, icone_do_estado, selo};
+use crate::componentes::{self, DadosDaAba, Estilo, NaAba, botao, icone_do_estado, selo};
 use crate::icones;
-use crate::tema::{Tokens, Toque, foco, media};
+use crate::tema::{Tokens, Toque, foco};
 
 pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
     ui.horizontal_centered(|ui| {
@@ -91,32 +91,19 @@ fn conteudo(sessao: &Sessao, aba: &Aba) -> Option<(String, String, Estado)> {
 fn aba(ui: &mut Ui, cena: &mut Cena<'_>, aberta: &Aba, ativa: bool) {
     let Some((nome, descricao, estado)) = conteudo(cena.sessao, aberta) else { return };
     let t = Tokens::de(ui.ctx());
-    let cor = if ativa { t.texto } else { t.texto_suave };
-    let galeria = ui.painter().layout_no_wrap(nome.clone(), media(13.0), cor);
-    let (rect, resposta) = ui.allocate_exact_size(vec2(galeria.size().x + 72.0, 36.0), Sense::click());
-    let cantos = CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 };
-    let toque = Toque::acompanhar(ui, &resposta);
-    let fundo = if ativa { t.painel } else { toque.misturar(t.titulo, t.sobre, t.pressionado) };
-    // A aba ativa desce até encostar na barra de modos.
-    ui.painter().rect_filled(Rect::from_min_max(rect.min, rect.max + vec2(0.0, 4.0)), cantos, fundo);
-    icones::pintar(ui, icone_do_estado(estado), pos2(rect.left() + 19.0, rect.center().y), 15.0, t.estado(estado));
-    ui.painter().galley(pos2(rect.left() + 34.0, rect.center().y - galeria.size().y / 2.0), galeria, cor);
-    foco(ui, &resposta, 8);
-
-    resposta.widget_info(|| WidgetInfo::selected(Role::Tab, true, ativa, &descricao));
-
-    let rect_x = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), Vec2::splat(22.0));
-    let fechar = ui.interact(rect_x, resposta.id.with("fechar"), Sense::click());
-    Toque::acompanhar(ui, &fechar).fundo(ui, rect_x, 5, false);
-    icones::pintar(ui, "x", rect_x.center(), 13.0, t.icone);
-    foco(ui, &fechar, 5);
-    let nome = format!("Fechar a aba {nome}");
-    fechar.widget_info(|| WidgetInfo::labeled(Role::Button, true, &nome));
-
-    if fechar.on_hover_text("Fechar a aba (o que está rodando continua)").clicked() || resposta.middle_clicked() {
-        cena.pedir(Intencao::Fechar(aberta.clone()));
-    } else if resposta.clicked() {
-        cena.pedir(Intencao::abrir(aberta));
+    let dados = DadosDaAba {
+        icone: (icone_do_estado(estado), t.estado(estado)),
+        nome: &nome,
+        descricao: &descricao,
+        ativa,
+        corpo: t.painel,
+        faixa: t.titulo,
+        dica_de_fechar: "Fechar a aba (o que está rodando continua)",
+    };
+    match componentes::aba(ui, &dados) {
+        NaAba::Fechar => cena.pedir(Intencao::Fechar(aberta.clone())),
+        NaAba::Abrir => cena.pedir(Intencao::abrir(aberta)),
+        NaAba::Nada => {}
     }
 }
 

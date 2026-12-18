@@ -1,7 +1,7 @@
 //! As peças da interface. Cada uma já traz o que as regras pedem: nome acessível,
 //! foco visível, resposta ao toque e, quando desabilitada, o motivo.
 
-use egui::text::{LayoutJob, TextWrapping};
+use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Response, RichText, Role, Sense, Stroke, Ui, Vec2,
     WidgetInfo, vec2,
@@ -223,6 +223,100 @@ pub fn linha(ui: &mut Ui, dados: &Linha<'_>) -> Response {
     foco(ui, &resposta, RAIO);
     let info = || WidgetInfo::selected(Role::Button, dados.motivo.is_none(), dados.marcada, dados.texto);
     descrever(ui, resposta, info, None, dados.motivo)
+}
+
+/// Um arquivo em uma lista, com o nome em destaque e a pasta depois, discreta: é ela que
+/// encurta.
+pub struct LinhaDeArquivo<'a> {
+    /// O desenho e quanto ele entra, numa árvore.
+    pub icone: Option<(&'a str, f32)>,
+    pub nome: &'a str,
+    pub pasta: &'a str,
+    /// À direita, com a cor dela.
+    pub nota: (&'a str, Color32),
+    pub aberto: bool,
+    /// O nome para leitores de tela e a dica: muitos arquivos têm o mesmo nome.
+    pub descricao: &'a str,
+}
+
+pub fn linha_de_arquivo(ui: &mut Ui, largura: f32, dados: &LinhaDeArquivo<'_>) -> Response {
+    let t = Tokens::de(ui.ctx());
+    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, 30.0), Sense::click());
+    let toque = Toque::acompanhar(ui, &resposta);
+    toque.fundo(ui, rect, RAIO, dados.aberto);
+    let meio = rect.center().y;
+    let (nota, cor) = dados.nota;
+    let nota = ui.painter().text(egui::pos2(rect.right() - 8.0, meio), Align2::RIGHT_CENTER, nota, normal(11.0), cor);
+    let mut x = rect.left() + 8.0;
+    if let Some((icone, recuo)) = dados.icone {
+        x += recuo;
+        icones::pintar(ui, icone, egui::pos2(x + 8.0, meio) + toque.deslocamento(), 15.0, t.icone);
+        x += 23.0;
+    }
+    let formato = |tamanho, color: Color32| TextFormat { font_id: normal(tamanho), color, ..Default::default() };
+    let mut job = LayoutJob::default();
+    job.append(dados.nome, 0.0, formato(13.0, t.texto));
+    job.append(dados.pasta, 8.0, formato(11.0, t.texto_fraco));
+    job.wrap = TextWrapping::truncate_at_width((nota.left() - x - 10.0).max(0.0));
+    let galeria = ui.fonts_mut(|f| f.layout_job(job));
+    ui.painter().galley(egui::pos2(x, meio - galeria.size().y / 2.0) + toque.deslocamento(), galeria, t.texto);
+    foco(ui, &resposta, RAIO);
+    let info = || WidgetInfo::selected(Role::Button, true, dados.aberto, dados.descricao);
+    descrever(ui, resposta, info, Some(dados.descricao), None)
+}
+
+/// Uma aba que se pode fechar.
+pub struct DadosDaAba<'a> {
+    pub icone: (&'a str, Color32),
+    pub nome: &'a str,
+    /// O nome para leitores de tela.
+    pub descricao: &'a str,
+    pub ativa: bool,
+    /// A cor do que está embaixo: a aba ativa se junta a ele.
+    pub corpo: Color32,
+    /// A cor da faixa em que ela está.
+    pub faixa: Color32,
+    pub dica_de_fechar: &'a str,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NaAba {
+    Nada,
+    Abrir,
+    Fechar,
+}
+
+pub fn aba(ui: &mut Ui, dados: &DadosDaAba<'_>) -> NaAba {
+    let t = Tokens::de(ui.ctx());
+    let cor = if dados.ativa { t.texto } else { t.texto_suave };
+    let galeria = ui.painter().layout_no_wrap(dados.nome.to_owned(), media(13.0), cor);
+    let (rect, resposta) = ui.allocate_exact_size(vec2(galeria.size().x + 72.0, 36.0), Sense::click());
+    let cantos = CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 };
+    let toque = Toque::acompanhar(ui, &resposta);
+    let fundo = if dados.ativa { dados.corpo } else { toque.misturar(dados.faixa, t.sobre, t.pressionado) };
+    // A aba ativa desce até encostar no que está embaixo.
+    ui.painter().rect_filled(egui::Rect::from_min_max(rect.min, rect.max + vec2(0.0, 4.0)), cantos, fundo);
+    let meio = rect.center().y;
+    icones::pintar(ui, dados.icone.0, egui::pos2(rect.left() + 19.0, meio), 15.0, dados.icone.1);
+    ui.painter().galley(egui::pos2(rect.left() + 34.0, meio - galeria.size().y / 2.0), galeria, cor);
+    foco(ui, &resposta, 8);
+    resposta.widget_info(|| WidgetInfo::selected(Role::Tab, true, dados.ativa, dados.descricao));
+
+    let rect_x = egui::Rect::from_center_size(egui::pos2(rect.right() - 18.0, meio), Vec2::splat(22.0));
+    let fechar = ui.interact(rect_x, resposta.id.with("fechar"), Sense::click());
+    Toque::acompanhar(ui, &fechar).fundo(ui, rect_x, 5, false);
+    icones::pintar(ui, "x", rect_x.center(), 13.0, t.icone);
+    foco(ui, &fechar, 5);
+    let nome = format!("Fechar a aba {}", dados.nome);
+    fechar.widget_info(|| WidgetInfo::labeled(Role::Button, true, &nome));
+
+    if fechar.on_hover_text(dados.dica_de_fechar).clicked() || resposta.middle_clicked() {
+        NaAba::Fechar
+    } else if resposta.clicked() {
+        NaAba::Abrir
+    } else {
+        NaAba::Nada
+    }
 }
 
 pub fn cartao<R>(ui: &mut Ui, marcado: bool, conteudo: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {

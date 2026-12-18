@@ -8,23 +8,25 @@ use std::time::Duration;
 
 use egui::{Key, Modifiers};
 use ppgs_aplicacao::{
-    Aba, ArquivoVisto, COMANDOS, Efeito, Evento, Executor, IdComando, MotorDeSandbox, Portas, Preferencias,
+    Aba, ArquivoVisto, COMANDOS, Documento, Efeito, Evento, Executor, IdComando, MotorDeSandbox, Portas, Preferencias,
     RepositorioDePreferencias, Senha, Sessao, Tema, Tom,
 };
-use ppgs_dominio::{AreaDeTrabalho, Identificador, OndeAbrir, OperacaoGit, PedidoDeSandbox, Projeto, RefInstancia};
+use ppgs_dominio::{
+    AreaDeTrabalho, Consulta, Identificador, OndeAbrir, OperacaoGit, PedidoDeSandbox, Projeto, RefInstancia,
+};
 
 use crate::casca::{self, Avisos, Paleta};
 use crate::componentes::{self, Estilo};
 use crate::guarda::Guarda;
-use crate::telas::{self, VisaoDoGit, VisaoDoLog};
+use crate::telas::{self, Foco, Lateral, VisaoDoEditor, VisaoDoGit, VisaoDoLog};
 use crate::{fontes, tema};
 
 /// Quantos eventos aplicar por quadro, para uma enxurrada de log não travar a janela.
 const EVENTOS_POR_QUADRO: usize = 5_000;
 
-/// De quanto em quanto tempo reler o repositório que está na tela, em segundos: ele
-/// também muda pelo editor e pelo terminal.
-const RELER_O_GIT: f64 = 3.0;
+/// De quanto em quanto tempo reler o repositório ou os arquivos que estão na tela, em
+/// segundos: eles também mudam por outros programas e pelo terminal.
+const RELER_O_PROJETO: f64 = 3.0;
 
 /// O que a raiz de composição liga à interface.
 pub struct Dependencias {
@@ -63,8 +65,20 @@ pub enum Intencao {
     ResponderSenha(Senha),
     DesistirDaSenha,
     VerDiferenca(ArquivoVisto),
-    /// Um arquivo do repositório aberto, no editor do usuário.
-    AbrirArquivo(PathBuf),
+    /// Um arquivo do projeto aberto, no programa que o sistema usa para ele.
+    AbrirPorFora(PathBuf),
+    /// Um arquivo do projeto aberto, no nosso editor e, se dita, em uma linha.
+    AbrirNoEditor(PathBuf, Option<usize>),
+    /// O que o usuário acabou de digitar em um arquivo.
+    Escrever(PathBuf, String),
+    /// Fechar um arquivo. O que tem algo por salvar pede confirmação antes.
+    FecharArquivo(PathBuf),
+    FecharSemSalvar(PathBuf),
+    CriarArquivo(String),
+    /// Um arquivo que mudou aqui e por fora: vale o do disco?
+    ResolverConflito(PathBuf, bool),
+    BuscarNoProjeto(Consulta),
+    SairSemSalvar,
 }
 
 impl Intencao {
@@ -91,6 +105,7 @@ pub enum ModoDoProjeto {
     #[default]
     Execucao,
     Git,
+    Editor,
 }
 
 pub enum Dialogo {
@@ -105,6 +120,10 @@ pub enum Dialogo {
     Guardar(String),
     /// Algo no Git que não tem volta.
     ConfirmarGit(OperacaoGit),
+    NovoArquivo(String),
+    IrParaLinha(String),
+    FecharSemSalvar(PathBuf),
+    SairSemSalvar,
 }
 
 /// O que é só da tela: nada disto existe para a CLI.
@@ -112,6 +131,7 @@ pub struct Visao {
     pub modo: Modo,
     pub modo_do_projeto: ModoDoProjeto,
     pub git: VisaoDoGit,
+    pub editor: VisaoDoEditor,
     pub acoes: bool,
     pub detalhes: bool,
     pub paleta: Option<Paleta>,
@@ -175,8 +195,10 @@ pub struct Gerenciador {
     /// Como estão no disco: só grava quando a sessão as muda.
     gravadas: Preferencias,
     abrir: fn(&Path) -> Result<(), String>,
-    /// Quando o repositório foi relido, no relógio do egui.
-    git_lido_em: f64,
+    /// Quando o projeto na tela foi relido, no relógio do egui.
+    lido_em: f64,
+    /// O usuário já aceitou perder o que não salvou.
+    pode_sair: bool,
 }
 
 impl Gerenciador {
@@ -192,6 +214,7 @@ impl Gerenciador {
             modo: Modo::default(),
             modo_do_projeto: ModoDoProjeto::default(),
             git: VisaoDoGit::default(),
+            editor: VisaoDoEditor::default(),
             acoes: true,
             detalhes: true,
             paleta: None,
@@ -209,7 +232,8 @@ impl Gerenciador {
             preferencias,
             gravadas,
             abrir,
-            git_lido_em: 0.0,
+            lido_em: 0.0,
+            pode_sair: false,
             executor,
             sessao,
         };
@@ -248,11 +272,14 @@ impl Gerenciador {
         let mut cena =
             Cena { sessao: &self.sessao, visao: &mut self.visao, intencoes: &mut intencoes, motor: motor.as_ref() };
         casca::mostrar(ui, &mut cena, telas::mostrar);
+        // O que se digitou vale antes de tudo o que se pediu no mesmo quadro: salvar, fechar
+        // ou ir para outro projeto.
+        intencoes.sort_by_key(|i| !matches!(i, Intencao::Escrever(..)));
         for intencao in intencoes {
             self.atender(ui.ctx(), intencao);
         }
         self.guardar_preferencias();
-        self.reler_o_git(ui.ctx());
+        self.reler_o_projeto(ui.ctx());
         if self.visao.modo == Modo::Logs {
             let efeitos = self.sessao.seguir_log_da_selecionada();
             self.realizar(efeitos);
@@ -270,18 +297,30 @@ impl Gerenciador {
         }
     }
 
-    /// Enquanto o Git está na tela, acompanha o que o editor e o terminal fazem.
-    fn reler_o_git(&mut self, ctx: &egui::Context) {
-        if self.visao.modo_do_projeto != ModoDoProjeto::Git || self.sessao.projeto_ativo().is_none() {
+    /// Enquanto o Git ou o editor está na tela, acompanha o que outros programas fazem.
+    fn reler_o_projeto(&mut self, ctx: &egui::Context) {
+        let no_editor = self.visao.modo_do_projeto == ModoDoProjeto::Editor;
+        if self.visao.modo_do_projeto == ModoDoProjeto::Execucao || self.sessao.projeto_ativo().is_none() {
             return;
         }
         let agora = ctx.input(|i| i.time);
-        if agora - self.git_lido_em >= RELER_O_GIT {
-            self.git_lido_em = agora;
-            let efeitos = self.sessao.ver_repositorio();
+        let nunca_visto = no_editor && self.sessao.editor_ativo().is_none_or(|e| e.arquivos.is_none());
+        if nunca_visto || agora - self.lido_em >= RELER_O_PROJETO {
+            self.lido_em = agora;
+            let efeitos = if no_editor { self.sessao.ver_editor() } else { self.sessao.ver_repositorio() };
             self.realizar(efeitos);
         }
-        ctx.request_repaint_after(Duration::from_secs_f64(RELER_O_GIT));
+        ctx.request_repaint_after(Duration::from_secs_f64(RELER_O_PROJETO));
+    }
+
+    /// Segura o fechamento da janela enquanto houver algo por salvar, e pergunta.
+    fn segurar_a_saida(&mut self, ctx: &egui::Context) {
+        let fechando = ctx.input(|i| i.viewport().close_requested());
+        if fechando && !self.pode_sair && !self.sessao.nao_salvos().is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.visao.paleta = None;
+            self.visao.dialogo = Some(Dialogo::SairSemSalvar);
+        }
     }
 
     fn atender(&mut self, ctx: &egui::Context, intencao: Intencao) {
@@ -332,7 +371,45 @@ impl Gerenciador {
                 let efeitos = self.sessao.ver_diferenca(arquivo);
                 self.realizar(efeitos);
             }
-            Intencao::AbrirArquivo(caminho) => {
+            Intencao::AbrirNoEditor(caminho, linha) => {
+                let Some(projeto) = self.sessao.projeto_ativo().map(|p| p.id.clone()) else { return };
+                self.visao.modo_do_projeto = ModoDoProjeto::Editor;
+                self.visao.editor.revelar(&projeto, &caminho, linha);
+                let efeitos = self.sessao.abrir_arquivo(caminho);
+                self.realizar(efeitos);
+            }
+            Intencao::Escrever(caminho, texto) => self.sessao.escrever(&caminho, texto),
+            Intencao::FecharArquivo(caminho) => {
+                let documento = self.sessao.editor_ativo().and_then(|e| e.documento(&caminho));
+                if documento.is_some_and(Documento::nao_salvo) {
+                    self.visao.dialogo = Some(Dialogo::FecharSemSalvar(caminho));
+                } else {
+                    self.fechar_arquivo(ctx, &caminho);
+                }
+            }
+            Intencao::FecharSemSalvar(caminho) => self.fechar_arquivo(ctx, &caminho),
+            Intencao::CriarArquivo(caminho) => {
+                let Some(projeto) = self.sessao.projeto_ativo().map(|p| p.id.clone()) else { return };
+                self.visao.modo_do_projeto = ModoDoProjeto::Editor;
+                self.visao.editor.revelar(&projeto, Path::new(&caminho), None);
+                let efeitos = self.sessao.criar_arquivo(&caminho);
+                self.realizar(efeitos);
+            }
+            Intencao::ResolverConflito(caminho, usar_o_do_disco) => {
+                if usar_o_do_disco {
+                    VisaoDoEditor::poder_desfazer(ctx, &self.sessao);
+                }
+                self.sessao.resolver_conflito(&caminho, usar_o_do_disco);
+            }
+            Intencao::BuscarNoProjeto(consulta) => {
+                let efeitos = self.sessao.buscar_no_projeto(consulta);
+                self.realizar(efeitos);
+            }
+            Intencao::SairSemSalvar => {
+                self.pode_sair = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Intencao::AbrirPorFora(caminho) => {
                 let caminho = self.sessao.projeto_ativo().map(|p| p.raiz.join(caminho));
                 if let Some(Err(erro)) = caminho.map(|c| (self.abrir)(&c)) {
                     self.sessao.avisar(Tom::Erro, erro);
@@ -391,6 +468,40 @@ impl Gerenciador {
                 let efeitos = self.sessao.ver_repositorio();
                 self.realizar(efeitos);
             }
+            C::VerEditor => {
+                self.ver_editor();
+                self.visao.editor.ir_para_o_texto();
+            }
+            C::AbrirArquivo => {
+                self.ver_editor();
+                self.visao.editor.ir_para(Lateral::Arquivos, Foco::Filtro);
+            }
+            C::BuscarNoProjeto => {
+                self.ver_editor();
+                self.visao.editor.procurar_a_selecao(ctx, &self.sessao);
+                self.visao.editor.ir_para(Lateral::Busca, Foco::Busca);
+            }
+            C::NovoArquivo => {
+                // Começa na pasta do arquivo que está na tela, que costuma ser a certa.
+                let ativo = self.sessao.editor_ativo().and_then(|e| e.ativo());
+                let pasta = ativo.and_then(|d| d.caminho.parent()).filter(|p| !p.as_os_str().is_empty());
+                let inicio = pasta.map(|p| format!("{}/", p.display())).unwrap_or_default();
+                self.visao.dialogo = Some(Dialogo::NovoArquivo(inicio));
+            }
+            C::Localizar => {
+                self.ver_editor();
+                self.visao.editor.abrir_localizar(ctx, &self.sessao);
+            }
+            C::IrParaLinha => {
+                self.ver_editor();
+                self.visao.dialogo = Some(Dialogo::IrParaLinha(String::new()));
+            }
+            C::FecharArquivo => {
+                let ativo = self.sessao.editor_ativo().and_then(|e| e.ativo());
+                if let Some(caminho) = ativo.map(|d| d.caminho.clone()) {
+                    self.atender(ctx, Intencao::FecharArquivo(caminho));
+                }
+            }
             C::AlternarAcoes => self.visao.acoes ^= true,
             C::AlternarDetalhes => self.visao.detalhes ^= true,
             C::Paleta => {
@@ -400,6 +511,7 @@ impl Gerenciador {
                 let escuro = tema::Tokens::de(ctx).escuro;
                 self.sessao.mudar_tema(if escuro { Tema::Claro } else { Tema::Escuro });
             }
+            C::Sair if !self.sessao.nao_salvos().is_empty() => self.visao.dialogo = Some(Dialogo::SairSemSalvar),
             C::Sair => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             _ => {
                 if id == C::VerLogs {
@@ -409,6 +521,19 @@ impl Gerenciador {
                 self.realizar(efeitos);
             }
         }
+    }
+
+    fn ver_editor(&mut self) {
+        self.visao.modo_do_projeto = ModoDoProjeto::Editor;
+        let efeitos = self.sessao.ver_editor();
+        self.realizar(efeitos);
+    }
+
+    fn fechar_arquivo(&mut self, ctx: &egui::Context, caminho: &Path) {
+        if let Some(projeto) = self.sessao.projeto_ativo() {
+            VisaoDoEditor::esquecer(ctx, &projeto.id, caminho);
+        }
+        self.sessao.fechar_arquivo(caminho);
     }
 
     fn abrir_novo_sandbox(&mut self, projeto: Option<Identificador>) {
@@ -452,8 +577,11 @@ impl Gerenciador {
 fn atalhos(ctx: &egui::Context, com_paleta: bool) -> impl Iterator<Item = IdComando> + use<> {
     let digitando = ctx.text_edit_focused();
     let mut pedidos = Vec::new();
-    for comando in COMANDOS {
-        let Some(atalho) = comando.atalho else { continue };
+    // O egui não se importa com um Shift ou Alt a mais: sem pôr antes os que os usam,
+    // Ctrl+W levaria também o Ctrl+Shift+W.
+    let mut comandos: Vec<_> = COMANDOS.iter().filter_map(|c| Some((c, c.atalho?))).collect();
+    comandos.sort_by_key(|(_, atalho)| std::cmp::Reverse(u8::from(atalho.shift) + u8::from(atalho.alt)));
+    for (comando, atalho) in comandos {
         let do_texto = digitando && !atalho.ctrl && !atalho.tecla.starts_with('F');
         if do_texto || (com_paleta && comando.id != IdComando::Paleta) {
             continue;
@@ -473,6 +601,7 @@ fn atalhos(ctx: &egui::Context, com_paleta: bool) -> impl Iterator<Item = IdComa
 impl eframe::App for Gerenciador {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.receber(ctx);
+        self.segurar_a_saida(ctx);
         tema::aplicar(ctx, self.sessao.preferencias().tema);
         self.visao.avisos.receber(ctx, self.sessao.tomar_avisos());
         // Para as contagens de "há quanto tempo" e os avisos que somem sozinhos.

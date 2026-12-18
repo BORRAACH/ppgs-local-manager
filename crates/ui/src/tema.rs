@@ -11,6 +11,8 @@ use ppgs_aplicacao::catalogo::Matiz;
 use ppgs_aplicacao::{Nivel, Tema, Tom};
 use ppgs_dominio::Estado;
 
+use crate::sintaxe::Tipo;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
     pub escuro: bool,
@@ -42,6 +44,8 @@ pub struct Tokens {
     /// Fundo do botão que confirma algo sem volta.
     pub perigo: Color32,
     pub veu: Color32,
+    /// Atrás do que a busca achou num texto.
+    pub achado: Color32,
 }
 
 pub const RAIO: u8 = 6;
@@ -78,6 +82,7 @@ impl Tokens {
         erro: rgb(0xBF2626),
         perigo: rgb(0xBF2626),
         veu: Color32::from_black_alpha(60),
+        achado: rgb(0xFFEDB0),
     };
 
     pub const ESCURO: Self = Self {
@@ -105,6 +110,7 @@ impl Tokens {
         erro: rgb(0xFF9088),
         perigo: rgb(0xC93A3A),
         veu: Color32::from_black_alpha(130),
+        achado: rgb(0x40361A),
     };
 
     /// Os tokens do tema aplicado.
@@ -122,6 +128,17 @@ impl Tokens {
             (Matiz::Laranja, true) => rgb(0xEBA045),
             (Matiz::Roxo, false) => rgb(0x8E4EE6),
             (Matiz::Roxo, true) => rgb(0xB387F5),
+        }
+    }
+
+    pub fn sintaxe(&self, tipo: Tipo) -> Color32 {
+        match tipo {
+            Tipo::Palavra if self.escuro => rgb(0xC7A5F8),
+            Tipo::Palavra => rgb(0x7636CC),
+            Tipo::Texto => self.sucesso,
+            Tipo::Valor => self.alerta,
+            Tipo::Comentario => self.texto_suave,
+            Tipo::Nome => self.destaque_texto,
         }
     }
 
@@ -320,6 +337,18 @@ mod testes {
             assert!(contraste(t.no_destaque, t.destaque) >= 4.5, "botão principal (escuro: {})", t.escuro);
             assert!(contraste(t.no_destaque, t.perigo) >= 4.5, "botão de perigo (escuro: {})", t.escuro);
             assert!(contraste(t.texto, t.titulo) >= 4.5 && contraste(t.texto, t.destaque_suave) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn o_codigo_e_legivel_tambem_selecionado_na_linha_do_cursor_e_nos_achados() {
+        for t in [Tokens::CLARO, Tokens::ESCURO] {
+            for tipo in [Tipo::Palavra, Tipo::Texto, Tipo::Valor, Tipo::Comentario, Tipo::Nome] {
+                for fundo in [t.campo, t.sobre, t.destaque_suave, t.achado] {
+                    let c = contraste(t.sintaxe(tipo), fundo);
+                    assert!(c >= 4.5, "{tipo:?} com {c:.2}:1 sobre {fundo:?}");
+                }
+            }
         }
     }
 

@@ -1,14 +1,16 @@
 //! Os arquivos alterados, a diferença do que estiver aberto e o commit.
 
-use egui::text::{LayoutJob, TextFormat, TextWrapping};
-use egui::{Align, Color32, Frame, Layout, Margin, Panel, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo, vec2};
-use ppgs_aplicacao::{ArquivoVisto, IdComando};
+use egui::{Align, Frame, Layout, Margin, Panel, RichText, ScrollArea, Ui};
+use ppgs_aplicacao::{ArquivoVisto, Documento, IdComando};
 use ppgs_dominio::{ArquivoAlterado, Mudanca, OperacaoGit, Repositorio};
 
 use super::diferenca;
 use crate::app::{Cena, Intencao};
-use crate::componentes::{Estilo, botao, botao_de_icone, caixa, legenda, moldura_de_campo, suave};
-use crate::tema::{RAIO, Tokens, Toque, foco, normal};
+use crate::componentes::{
+    Estilo, LinhaDeArquivo, alerta, botao, botao_de_icone, caixa, legenda, linha_de_arquivo, moldura_de_campo, suave,
+};
+use crate::telas::nome_e_pasta;
+use crate::tema::Tokens;
 
 /// Mais linhas que isto ninguém lê; a contagem diz quantas ficaram de fora.
 const MAXIMO_NA_LISTA: usize = 300;
@@ -86,9 +88,9 @@ fn acoes(cena: &Cena<'_>, lado: Lado, arquivo: &ArquivoAlterado) -> Vec<Acao> {
         Lado::Conflito => vec![
             git("check", "Marcar como resolvido", OperacaoGit::Preparar(so_este())),
             Acao {
-                icone: "folder-open",
+                icone: "file-text",
                 nome: "Abrir no editor",
-                intencao: Intencao::AbrirArquivo(arquivo.caminho.clone()),
+                intencao: Intencao::AbrirNoEditor(arquivo.caminho.clone(), None),
                 motivo: None,
             },
         ],
@@ -126,38 +128,22 @@ fn linha(ui: &mut Ui, cena: &mut Cena<'_>, lado: Lado, arquivo: &ArquivoAlterado
     });
 }
 
-/// O nome em destaque e a pasta depois, discreta: é ela que encurta.
 fn nome_do_arquivo(ui: &mut Ui, arquivo: &ArquivoAlterado, mudanca: &str, aberto: bool, largura: f32) -> bool {
     let t = Tokens::de(ui.ctx());
-    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, 30.0), Sense::click());
-    Toque::acompanhar(ui, &resposta).fundo(ui, rect, RAIO, aberto);
     let cor = match mudanca {
         "novo" => t.sucesso,
         "removido" | "em conflito" => t.erro,
         _ => t.texto_suave,
     };
-    let meio = rect.center().y;
-    let fim = egui::pos2(rect.right() - 8.0, meio);
-    let nota = ui.painter().text(fim, egui::Align2::RIGHT_CENTER, mudanca, normal(11.0), cor);
-
-    let formato = |tamanho, color: Color32| TextFormat { font_id: normal(tamanho), color, ..Default::default() };
-    let nome = arquivo.caminho.file_name().unwrap_or(arquivo.caminho.as_os_str()).to_string_lossy();
-    let pasta = arquivo.caminho.parent().map(|p| p.display().to_string()).unwrap_or_default();
-    let mut job = LayoutJob::default();
-    job.append(&nome, 0.0, formato(13.0, t.texto));
-    job.append(&pasta, 8.0, formato(11.0, t.texto_fraco));
-    job.wrap = TextWrapping::truncate_at_width(nota.left() - rect.left() - 18.0);
-    let galeria = ui.fonts_mut(|f| f.layout_job(job));
-    ui.painter().galley(egui::pos2(rect.left() + 8.0, meio - galeria.size().y / 2.0), galeria, t.texto);
-    foco(ui, &resposta, RAIO);
-
     let caminho = arquivo.caminho.display();
     let descricao = match &arquivo.de {
         Some(de) => format!("{caminho}: {mudanca} de {}", de.display()),
         None => format!("{caminho}: {mudanca}"),
     };
-    resposta.widget_info(|| WidgetInfo::selected(Role::Button, true, aberto, &descricao));
-    resposta.on_hover_text(&descricao).clicked()
+    let (nome, pasta) = nome_e_pasta(&arquivo.caminho);
+    let nota = (mudanca, cor);
+    let dados = LinhaDeArquivo { icone: None, nome: &nome, pasta: &pasta, nota, aberto, descricao: &descricao };
+    linha_de_arquivo(ui, largura, &dados).clicked()
 }
 
 fn commit(ui: &mut Ui, cena: &mut Cena<'_>) {
@@ -182,6 +168,9 @@ fn commit(ui: &mut Ui, cena: &mut Cena<'_>) {
         && caixa(ui, rascunho.preparo, &antes.rotulo, None).clicked()
     {
         rascunho.preparo ^= true;
+    }
+    if cena.sessao.editor_ativo().is_some_and(|e| e.documentos().iter().any(Documento::nao_salvo)) {
+        alerta(ui, "Há arquivos não salvos no editor: o que falta salvar não entra no commit.");
     }
     ui.add_space(4.0);
     // O motivo inclui a mensagem que falta, e não só o repositório.
