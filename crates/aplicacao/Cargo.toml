@@ -1,0 +1,15 @@
+[package]
+name = "ppgs-aplicacao"
+description = "Comandos, sessão e portas: tudo o que a GUI e a CLI compartilham"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ppgs-dominio.workspace = true
+thiserror.workspace = true
+log.workspace = true
