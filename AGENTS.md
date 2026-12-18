@@ -18,8 +18,8 @@ Antes de entregar qualquer mudança: `cargo xtask ci`.
 3. **Todo comando nasce em `crates/aplicacao/src/comandos.rs`.** Menu, atalho, paleta
    e botão saem dessa tabela, com a mesma regra de habilitação.
 4. **O que a GUI faz, a CLI também faz**, pelas funções de `servicos.rs`. Um teste em
-   `gerenciador-cli` falha se um comando de sandbox, instância, projeto ou Git não
-   tiver subcomando.
+   `gerenciador-cli` falha se um comando de sandbox, instância, projeto, Git ou editor
+   não tiver subcomando.
 
 ## Segurança
 
@@ -28,10 +28,12 @@ Antes de entregar qualquer mudança: `cargo xtask ci`.
    o PID e a hora de início forem os que anotamos.
 6. **Argumentos vão separados**, nunca por um shell.
 7. **Os sandboxes não alteram o projeto:** o código é montado somente leitura. Só os
-   comandos de Git o alteram, e só a pedido. Nenhum envio é forçado.
+   comandos de Git e o editor o alteram, e só a pedido: nada é salvo sozinho, e salvar não
+   passa por cima do que outro programa gravou. Nenhum envio é forçado.
 8. **Isolado é o padrão.** Alcançar a internet ou a rede local é escolha explícita.
 9. **Apagar dados pede confirmação**, na GUI e na CLI (`--sim`). Vale também para o
-   que o Git não recupera: descartar alterações, apagar uma branch não mesclada.
+   que o Git não recupera: descartar alterações, apagar uma branch não mesclada,
+   fechar um arquivo não salvo.
 
 ## Interface
 

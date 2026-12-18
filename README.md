@@ -1,14 +1,14 @@
 # PPGS Local Manager
 
-Interface para rodar os seus projetos na própria máquina, cuidar do Git deles e subir
-várias instâncias em ambientes isolados. Em breve, também cenários de teste. O
+Interface para rodar os seus projetos na própria máquina, editar os arquivos, cuidar do
+Git deles e subir várias instâncias em ambientes isolados. Em breve, também cenários de teste. O
 primeiro projeto cadastrado é o PPGS System.
 
 ## Começar
 
 ```sh
 cargo run                      # a interface
-cargo run -- --demonstracao    # a interface com tudo de mentira: Docker, processos e Git
+cargo run -- --demonstracao    # a interface com tudo de mentira: Docker, processos, Git e arquivos
 cargo run -p gerenciador-cli -- --help
 ```
 
@@ -24,7 +24,7 @@ Quem está no grupo `docker` tem, na prática, acesso de root à máquina.
 
 ## Rodar o projeto na máquina
 
-"Abrir projeto", no início, abre uma aba com dois modos.
+"Abrir projeto", no início, abre uma aba com três modos.
 
 **Execução** inicia o programa direto do checkout, com os dados de verdade dele.
 
@@ -42,11 +42,24 @@ Quem está no grupo `docker` tem, na prática, acesso de root à máquina.
 
 **Git** mostra a fila, a diferença de cada arquivo, as branches, o histórico e as
 alterações guardadas (*stash*). Puxar só avança (`--ff-only`), e enviar nunca força. O
-que apaga trabalho pede confirmação. Conflitos se resolvem no seu editor. O acesso ao
+que apaga trabalho pede confirmação. Conflitos se resolvem no modo Editor. O acesso ao
 remoto usa a sua chave SSH. Se ela tem senha, um pop-up a pede e a operação continua
 sozinha; a senha não é gravada, e a chave fica destrancada em um agente SSH até o
 gerenciador fechar (ou no seu agente, se você já usa um). Na linha de comando, o `ssh`
 pergunta no próprio terminal.
+
+**Editor** abre e cria arquivos do projeto, vários ao mesmo tempo, em abas.
+
+- **A lista** mostra o que o Git conhece e os arquivos novos, sem o que o `.gitignore`
+  esconde. Ctrl+O filtra pelo nome.
+- **Cores** para Python, QML, JavaScript, JSON e TOML. Localizar e substituir (Ctrl+F), ir
+  para linha (Ctrl+J) e buscar no projeto todo (Ctrl+Shift+F), que procura no que está salvo.
+- **Só Ctrl+S grava.** Com o reinício automático ligado, salvar um arquivo observado
+  reinicia o programa.
+- **Se outro programa mudar o arquivo,** nada se perde: o gerenciador pergunta qual versão
+  fica.
+- Não abre binários, textos que não são UTF-8 nem arquivos de mais de 1 MiB: oferece o
+  programa do sistema. Renomear e apagar ficam para fora dele.
 
 ## O que um sandbox garante
 
@@ -73,9 +86,11 @@ gerenciador-cli local vigiar ppgs-system                  # reinicia a cada muda
 gerenciador-cli git estado ppgs-system
 gerenciador-cli git preparar ppgs-system main.py
 gerenciador-cli git commit ppgs-system -m "Mensagem"
+gerenciador-cli arquivo buscar ppgs-system abrirMesa
+gerenciador-cli arquivo salvar ppgs-system main.py --sim < novo.py
 ```
 
-`gerenciador-cli local --help` e `git --help` mostram todos.
+`gerenciador-cli local --help`, `git --help` e `arquivo --help` mostram todos.
 
 ## Cadastrar um projeto
 

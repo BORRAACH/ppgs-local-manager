@@ -9,7 +9,7 @@ apps/gerenciador (GUI)   apps/gerenciador-cli     ligam os adaptadores
      crates/ui (egui)            │
         └──────────┬─────────────┘
           crates/aplicacao   ◄──  crates/infra    portas │ Docker, processos,
-                   │                                     │ Hyprland, Git, TOML
+                   │                                     │ Hyprland, Git, arquivos, TOML
                    │
           crates/dominio                          tipos e regras, sem E/S
 ```
@@ -29,6 +29,10 @@ sem Docker e sem janela. O desenho nunca espera pelo Docker nem pelo Git.
 Um **supervisor** por projeto com `[local]` olha o processo, a janela e os arquivos a
 cada meio segundo e só manda um evento quando algo muda. É ele que reencontra o que já
 rodava. Quem decide o que fazer, como reiniciar ou não, é a `Sessao`.
+
+O texto em edição também mora na `Sessao`, e não no campo da tela: é por ele que se sabe
+o que falta salvar, o que mudou por fora e o que perguntar ao sair. Salvar relê o arquivo
+na hora e recusa se ele não for mais o que se abriu.
 
 ## Padrões e o que cada um resolve
 
@@ -61,6 +65,7 @@ rodava. Quem decide o que fazer, como reiniciar ou não, é a `Sessao`.
 | Outro motor de sandbox | Implementar `MotorDeSandbox` em `infra` |
 | Outro gerenciador de janelas | Implementar `Janelas` em `infra` |
 | Uma operação de Git | `OperacaoGit` em `dominio`, `infra/src/git.rs` e a CLI |
+| Colorir outra linguagem | `ui/src/sintaxe.rs` |
 | Outro software | Só um `projeto.toml`, sem código |
 
 As decisões registradas estão em [adr/](adr/).
