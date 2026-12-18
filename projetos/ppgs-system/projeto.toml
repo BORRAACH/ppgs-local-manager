@@ -1,0 +1,73 @@
+# O primeiro projeto gerenciado. Os sandboxes não alteram o PPGS-System: o código dele
+# é montado somente leitura e cada instância tem a própria pasta de dados.
+
+id = "ppgs-system"
+nome = "PPGS System"
+descricao = "Gestão de pedidos para pizzaria, com malha P2P entre as máquinas"
+raiz = "../../../PPGS-System"          # relativa a este arquivo
+
+[imagem]
+dockerfile = "Dockerfile"
+# A imagem é refeita quando um destes arquivos do projeto muda.
+dependencias = ["pyproject.toml", "uv.lock"]
+
+[execucao]
+comando = ["python", "-u", "main.py"]
+pasta_codigo = "/app"
+pasta_dados = "/dados"
+# Dados reais e segredos da máquina de desenvolvimento, que a instância não deve ver.
+ocultar = [
+    "pedidos",
+    "pedidos_web",
+    "logs",
+    ".git",
+    ".venv",
+    "Config/chave_malha.json",
+    "Config/chave_local.bin",
+    "Config/servidor_web.json",
+]
+
+[execucao.ambiente]
+PIZZARIA_DADOS = "/dados"
+# Desliga o autoatualizador (git fetch/merge ao abrir) e a instalação por pip e apt.
+PIZZARIA_EMPACOTADO = "1"
+PIZZARIA_VERSAO = "sandbox"
+QT_QPA_PLATFORM = "offscreen"
+PYTHONDONTWRITEBYTECODE = "1"
+
+[limites]
+memoria_mb = 768
+cpus = 1.0
+
+# Direto na máquina, com a janela e os dados de verdade: o que o dev_watch.py fazia.
+[local]
+comando = [".venv/bin/python", "-u", "main.py"]
+
+[local.observar]
+extensoes = ["py", "qml", "json", "js", "qmldir"]
+# Dados e preferências que o próprio programa grava, e que não são código. Um nome
+# solto vale em qualquer pasta; um caminho, só a partir da raiz.
+ignorar = [
+    ".venv",
+    ".git",
+    ".claude",
+    "__pycache__",
+    "graphify-out",
+    "logs",
+    "pedidos",
+    "pedidos_web",
+    "data/cardapio",
+    "Config/.versao",
+    "Config/chave_local.bin",
+    "Config/chave_malha.json",
+    "Config/estilo_impressao.json",
+    "Config/impressora_fixada.json",
+    "Config/localizacao_servidor.json",
+    "Config/servidor_web.json",
+]
+
+# O CLAUDE.md do PPGS-System pede o grafo atualizado no último commit de cada leva.
+[antes_do_commit]
+rotulo = "Atualizar o grafo (graphify) e incluí-lo"
+comando = ["graphify", "update", "."]
+incluir = ["graphify-out"]
