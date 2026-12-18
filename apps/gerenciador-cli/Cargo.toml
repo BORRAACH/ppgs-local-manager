@@ -1,0 +1,19 @@
+[package]
+name = "gerenciador-cli"
+description = "CLI do PPGS Local Manager: tudo o que a GUI faz, sem janela"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ppgs-dominio.workspace = true
+ppgs-aplicacao.workspace = true
+ppgs-infra.workspace = true
+clap.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+env_logger.workspace = true

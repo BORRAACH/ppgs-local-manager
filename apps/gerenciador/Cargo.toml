@@ -1,0 +1,18 @@
+[package]
+name = "gerenciador"
+description = "GUI do PPGS Local Manager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ppgs-aplicacao.workspace = true
+ppgs-infra.workspace = true
+ppgs-ui.workspace = true
+clap.workspace = true
+env_logger.workspace = true
+eframe.workspace = true
