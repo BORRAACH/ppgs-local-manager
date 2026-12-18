@@ -1,0 +1,23 @@
+[package]
+name = "ppgs-ui"
+description = "Interface egui do gerenciador"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ppgs-dominio.workspace = true
+ppgs-aplicacao.workspace = true
+egui = { workspace = true, features = ["default_fonts"] }
+egui_extras.workspace = true
+# Sem `clipboard`, Ctrl+C e Ctrl+V só funcionam dentro da própria janela.
+eframe = { workspace = true, features = ["clipboard", "default_fonts", "glow", "wayland", "x11", "accesskit"] }
+log.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+egui_kittest = { workspace = true, features = ["eframe", "wgpu", "snapshot"] }

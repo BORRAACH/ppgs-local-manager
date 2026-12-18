@@ -1,0 +1,297 @@
+//! Os diálogos: criar um sandbox, escolher onde abrir um projeto, dar um nome e
+//! confirmar o que não tem volta. O da senha da chave SSH não é aberto pelo usuário: vem
+//! de uma operação de Git que espera por ela.
+
+use egui::{Align, Context, Frame, Id, Key, Layout, Margin, Modal, ModalResponse, Modifiers, RichText, Ui};
+use ppgs_aplicacao::catalogo::Matiz;
+use ppgs_aplicacao::{PedidoDeSenha, Senha, Sessao};
+use ppgs_dominio::{AreaDeTrabalho, Identificador, MAX_INSTANCIAS, OndeAbrir, OperacaoGit, PedidoDeSandbox, Rede};
+
+use crate::app::{Cena, Dialogo, Intencao};
+use crate::componentes::{
+    Estilo, Linha, alerta, botao, botao_de_icone, caixa, caminho, campo, campo_de_senha, escolha, legenda, linha,
+    suave, titulo,
+};
+use crate::tema::{RAIO_CARTAO, Tokens, forte};
+
+/// Quantos arquivos listar antes de só contar o resto.
+const ARQUIVOS_LISTADOS: usize = 8;
+
+enum Saida {
+    Continuar,
+    Cancelar,
+    Pedir(Intencao),
+}
+
+pub fn mostrar(ctx: &Context, cena: &mut Cena<'_>) {
+    let Some(mut dialogo) = cena.visao.dialogo.take() else { return pedir_senha(ctx, cena) };
+    // Um id para cada: o egui lembra o tamanho da janela pelo id.
+    let id = Id::unique(("dialogo", std::mem::discriminant(&dialogo)));
+    let janela = modal(ctx, id, |ui| match &mut dialogo {
+        Dialogo::NovoSandbox(pedido) => novo_sandbox(ui, cena.sessao, pedido),
+        Dialogo::RemoverSandbox(id) => remover(ui, cena.sessao, id),
+        Dialogo::OndeAbrir { area, lembrar } => onde_abrir(ui, cena.sessao, area, lembrar),
+        Dialogo::NovaBranch(nome) => nova_branch(ui, cena.sessao, nome),
+        Dialogo::Guardar(mensagem) => guardar(ui, cena.sessao, mensagem),
+        Dialogo::ConfirmarGit(operacao) => confirmar_git(ui, cena.sessao, operacao),
+    });
+    let fechou = janela.should_close();
+    match janela.inner {
+        Saida::Pedir(intencao) => cena.pedir(intencao),
+        Saida::Continuar if !fechou => cena.visao.dialogo = Some(dialogo),
+        Saida::Continuar | Saida::Cancelar => {}
+    }
+}
+
+fn modal(ctx: &Context, id: Id, conteudo: impl FnOnce(&mut Ui) -> Saida) -> ModalResponse<Saida> {
+    let moldura = Frame::popup(&ctx.global_style()).inner_margin(Margin::same(22)).corner_radius(RAIO_CARTAO);
+    Modal::new(id).frame(moldura).backdrop_color(Tokens::de(ctx).veu).show(ctx, |ui| {
+        ui.set_width(430.0);
+        conteudo(ui)
+    })
+}
+
+/// Fica aberto enquanto a sessão esperar pela senha, e some quando ela servir.
+fn pedir_senha(ctx: &Context, cena: &mut Cena<'_>) {
+    let Some(pedido) = cena.sessao.pedido_de_senha() else {
+        cena.visao.senha.clear();
+        return;
+    };
+    let senha = &mut cena.visao.senha;
+    let janela = modal(ctx, Id::unique("senha da chave"), |ui| senha_da_chave(ui, pedido, senha));
+    let fechou = janela.should_close();
+    match janela.inner {
+        Saida::Pedir(intencao) => cena.pedir(intencao),
+        Saida::Continuar if !fechou => {}
+        Saida::Continuar | Saida::Cancelar => cena.pedir(Intencao::DesistirDaSenha),
+    }
+}
+
+fn senha_da_chave(ui: &mut Ui, pedido: &PedidoDeSenha, senha: &mut String) -> Saida {
+    titulo(ui, "Senha da chave SSH", 18.0);
+    suave(ui, &format!("{} ({}): para continuar, digite a senha desta chave.", pedido.operacao(), pedido.projeto()));
+    ui.add_space(6.0);
+    caminho(ui, &pedido.chave().display().to_string());
+    ui.add_space(8.0);
+    let (resposta, apertado) = campo_de_senha(ui, senha, "Senha da chave SSH");
+    if !apertado && ui.ctx().memory(|m| m.focused().is_none()) {
+        resposta.request_focus();
+    }
+    ui.add_space(6.0);
+    if pedido.recusada && !pedido.conferindo {
+        alerta(ui, "Senha incorreta. Tente de novo.");
+    }
+    suave(ui, "Ela não é gravada. Enquanto o gerenciador estiver aberto, não será pedida de novo para esta chave.");
+    ui.add_space(16.0);
+    let (acao, motivo) = match (pedido.conferindo, senha.is_empty()) {
+        (true, _) => ("Conferindo…", Some("A senha está sendo conferida")),
+        (false, true) => ("Continuar", Some("Digite a senha")),
+        (false, false) => ("Continuar", None),
+    };
+    let enter = if apertado { Enter::Apertado } else { Enter::Confirma };
+    rodape(ui, acao, Estilo::Principal, enter, motivo, || Intencao::ResponderSenha(Senha::nova(std::mem::take(senha))))
+}
+
+fn novo_sandbox(ui: &mut Ui, sessao: &Sessao, pedido: &mut PedidoDeSandbox) -> Saida {
+    titulo(ui, "Novo sandbox", 18.0);
+    suave(ui, "Um ambiente isolado, com dados próprios para cada instância.");
+    ui.add_space(10.0);
+
+    legenda(ui, "Projeto");
+    for projeto in sessao.projetos() {
+        let marcada = pedido.projeto == projeto.id;
+        let cor = Tokens::de(ui.ctx()).matiz(Matiz::Azul);
+        let dados = Linha { icone: "package", cor, texto: &projeto.nome, nota: "", marcada, motivo: None };
+        if linha(ui, &dados).clicked() {
+            pedido.projeto = projeto.id.clone();
+        }
+    }
+    ui.add_space(10.0);
+
+    legenda(ui, "Instâncias");
+    ui.horizontal(|ui| {
+        let no_minimo = (pedido.quantidade <= 1).then_some("Um sandbox tem pelo menos uma instância");
+        if botao_de_icone(ui, "minus", "Menos uma instância", "Menos uma", false, no_minimo).clicked() {
+            pedido.quantidade -= 1;
+        }
+        ui.label(RichText::new(pedido.quantidade.to_string()).font(forte(16.0)));
+        let cheio = format!("O máximo é {MAX_INSTANCIAS}");
+        let no_maximo = (pedido.quantidade >= MAX_INSTANCIAS).then_some(cheio.as_str());
+        if botao_de_icone(ui, "plus", "Mais uma instância", "Mais uma", false, no_maximo).clicked() {
+            pedido.quantidade += 1;
+        }
+    });
+    ui.add_space(10.0);
+
+    legenda(ui, "Rede");
+    escolha(ui, &mut pedido.rede, &[Rede::Isolada, Rede::ComInternet].map(|r| (r, r.rotulo())));
+    match pedido.rede {
+        Rede::Isolada => suave(ui, "As instâncias só enxergam umas às outras."),
+        Rede::ComInternet => alerta(
+            ui,
+            "As instâncias alcançam a internet e a sua rede local: elas podem falar com máquinas e impressoras de verdade.",
+        ),
+    }
+    ui.add_space(16.0);
+    rodape(ui, "Criar", Estilo::Principal, Enter::Confirma, None, || Intencao::Criar(pedido.clone()))
+}
+
+fn remover(ui: &mut Ui, sessao: &Sessao, id: &Identificador) -> Saida {
+    let Some(sandbox) = sessao.sandbox(id) else { return Saida::Cancelar };
+    titulo(ui, &format!("Remover {id}?"), 18.0);
+    let quantas = sandbox.instancias.len();
+    let plural = if quantas == 1 { "a instância e os dados dela" } else { "as instâncias e os dados delas" };
+    suave(ui, &format!("Isto apaga {plural} ({quantas}). O código do projeto não é tocado."));
+    ui.add_space(6.0);
+    alerta(ui, "Não dá para desfazer.");
+    ui.add_space(16.0);
+    rodape(ui, "Remover", Estilo::Perigo, Enter::Ignorado, None, || Intencao::ConfirmarRemocao)
+}
+
+/// O projeto já rodou aqui antes: abrir a janela onde ela estava ou onde se está?
+fn onde_abrir(ui: &mut Ui, sessao: &Sessao, area: &AreaDeTrabalho, lembrar: &mut bool) -> Saida {
+    let Some(projeto) = sessao.projeto_ativo() else { return Saida::Cancelar };
+    titulo(ui, "Abrir onde estava?", 18.0);
+    let monitor = if area.monitor.is_empty() { String::new() } else { format!(" ({})", area.monitor) };
+    suave(ui, &format!("O {} foi fechado no {area}{monitor}.", projeto.nome));
+    ui.add_space(14.0);
+    let enter = enter_sem_foco(ui);
+    let escolhida = ui
+        .horizontal_wrapped(|ui| {
+            let anterior = botao(ui, None, &format!("Abrir no {area}"), Estilo::Principal, None).clicked() || enter;
+            let atual = botao(ui, None, "Abrir aqui", Estilo::Contorno, None).clicked();
+            match (anterior, atual) {
+                (true, _) => Some(OndeAbrir::Anterior),
+                (_, true) => Some(OndeAbrir::Atual),
+                _ => None,
+            }
+        })
+        .inner;
+    ui.add_space(12.0);
+    if caixa(ui, *lembrar, "Lembrar minha escolha e não perguntar de novo", None).clicked() {
+        *lembrar ^= true;
+    }
+    match escolhida {
+        Some(onde) => Saida::Pedir(Intencao::IniciarLocal { onde, lembrar: *lembrar }),
+        None => Saida::Continuar,
+    }
+}
+
+fn nova_branch(ui: &mut Ui, sessao: &Sessao, nome: &mut String) -> Saida {
+    titulo(ui, "Nova branch", 18.0);
+    let atual = sessao.repositorio().and_then(|r| r.branch.as_deref()).unwrap_or("o commit atual");
+    suave(ui, &format!("Parte de {atual} e já passa a ser a branch atual. As alterações vão junto."));
+    ui.add_space(8.0);
+    let enter = um_texto(ui, nome, "Nome da branch", "ex.: mesas-no-mapa");
+    ui.add_space(14.0);
+    let operacao = OperacaoGit::CriarBranch(nome.clone());
+    let motivo = sessao.motivo_de(&operacao);
+    rodape(ui, "Criar", Estilo::Principal, enter, motivo.as_deref(), || Intencao::Git(operacao))
+}
+
+fn guardar(ui: &mut Ui, sessao: &Sessao, mensagem: &mut String) -> Saida {
+    titulo(ui, "Guardar alterações para depois", 18.0);
+    suave(ui, "Tira da pasta tudo o que não está em um commit, arquivos novos inclusive. Dá para aplicar de volta.");
+    ui.add_space(8.0);
+    let enter = um_texto(ui, mensagem, "Descrição", "O que é (opcional)");
+    ui.add_space(14.0);
+    let operacao = OperacaoGit::Guardar { mensagem: mensagem.clone() };
+    let motivo = sessao.motivo_de(&operacao);
+    rodape(ui, "Guardar", Estilo::Principal, enter, motivo.as_deref(), || Intencao::Git(operacao))
+}
+
+fn confirmar_git(ui: &mut Ui, sessao: &Sessao, operacao: &OperacaoGit) -> Saida {
+    let (pergunta, explicacao, acao) = match operacao {
+        OperacaoGit::Descartar(arquivos) => (
+            if arquivos.len() == 1 {
+                "Descartar as alterações?".to_owned()
+            } else {
+                format!("Descartar as alterações de {} arquivos?", arquivos.len())
+            },
+            "Volta ao que está na fila ou no último commit. Um arquivo novo é apagado.",
+            "Descartar",
+        ),
+        OperacaoGit::ApagarBranch { nome, .. } => {
+            (format!("Apagar a branch {nome}?"), "Ela tem commits que não estão na branch atual.", "Apagar")
+        }
+        OperacaoGit::ApagarGuardado(_) => {
+            ("Apagar o que foi guardado?".to_owned(), "As alterações se perdem sem serem aplicadas.", "Apagar")
+        }
+        _ => (
+            "Cancelar o merge?".to_owned(),
+            "A branch volta a como estava. O que já foi resolvido nos conflitos se perde.",
+            "Desistir do merge",
+        ),
+    };
+    titulo(ui, &pergunta, 18.0);
+    suave(ui, explicacao);
+    ui.add_space(6.0);
+    match operacao {
+        OperacaoGit::Descartar(arquivos) => {
+            for arquivo in arquivos.iter().take(ARQUIVOS_LISTADOS) {
+                caminho(ui, &arquivo.display().to_string());
+            }
+            if let Some(resto) = arquivos.len().checked_sub(ARQUIVOS_LISTADOS).filter(|n| *n > 0) {
+                suave(ui, &format!("… e mais {resto}"));
+            }
+        }
+        OperacaoGit::ApagarGuardado(hash) => {
+            let guardado = sessao.repositorio().and_then(|r| r.guardados.iter().find(|g| &g.hash == hash));
+            caminho(ui, guardado.map_or(hash.as_str(), |g| g.texto.as_str()));
+        }
+        _ => {}
+    }
+    ui.add_space(6.0);
+    alerta(ui, "Não dá para desfazer.");
+    ui.add_space(16.0);
+    let motivo = sessao.motivo_de(operacao);
+    rodape(ui, acao, Estilo::Perigo, Enter::Ignorado, motivo.as_deref(), || Intencao::GitConfirmado(operacao.clone()))
+}
+
+/// O campo principal de um diálogo, já com o cursor. Diz se Enter o confirmou.
+fn um_texto(ui: &mut Ui, texto: &mut String, nome: &str, sugestao: &str) -> Enter {
+    let (resposta, enter) = campo(ui, texto, nome, sugestao);
+    if enter {
+        return Enter::Apertado;
+    }
+    if ui.ctx().memory(|m| m.focused().is_none()) {
+        resposta.request_focus();
+    }
+    Enter::Confirma
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Enter {
+    /// Confirma, se o foco não estiver em um controle, que aí o usa.
+    Confirma,
+    /// O campo de texto já o recebeu.
+    Apertado,
+    /// Apagar dados exige escolher o botão.
+    Ignorado,
+}
+
+fn enter_sem_foco(ui: &mut Ui) -> bool {
+    let sem_foco = ui.ctx().memory(|m| m.focused().is_none());
+    sem_foco && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+}
+
+fn rodape(
+    ui: &mut Ui,
+    acao: &str,
+    estilo: Estilo,
+    enter: Enter,
+    motivo: Option<&str>,
+    intencao: impl FnOnce() -> Intencao,
+) -> Saida {
+    let enter = enter == Enter::Apertado || (enter == Enter::Confirma && enter_sem_foco(ui));
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if botao(ui, None, acao, estilo, motivo).clicked() || (enter && motivo.is_none()) {
+            Saida::Pedir(intencao())
+        } else if botao(ui, None, "Cancelar", Estilo::Contorno, None).clicked() {
+            Saida::Cancelar
+        } else {
+            Saida::Continuar
+        }
+    })
+    .inner
+}
