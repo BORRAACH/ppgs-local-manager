@@ -58,6 +58,19 @@ pub const CATALOGO: &[GrupoDeAcoes] = &[
         ],
     },
     GrupoDeAcoes {
+        alvo: Alvo::Projeto,
+        titulo: "Editor",
+        matiz: Matiz::Azul,
+        comandos: &[
+            IdComando::AbrirArquivo,
+            IdComando::NovoArquivo,
+            IdComando::SalvarArquivo,
+            IdComando::Localizar,
+            IdComando::IrParaLinha,
+            IdComando::BuscarNoProjeto,
+        ],
+    },
+    GrupoDeAcoes {
         alvo: Alvo::Sandbox,
         titulo: "Sandbox",
         matiz: Matiz::Verde,

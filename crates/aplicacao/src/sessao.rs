@@ -2,6 +2,7 @@
 //! (um comando do usuário) e por [`Sessao::aplicar`] (um evento do mundo); as duas
 //! devolvem os efeitos a realizar. Não há E/S aqui, por isso tudo é testável.
 
+mod editor;
 mod git;
 mod local;
 
@@ -16,6 +17,7 @@ use crate::eventos::{Efeito, Evento, IdTarefa};
 use crate::logs::{BufferDeLog, FonteDeLog};
 use crate::portas::{EstadoObservado, Preferencias, ProjetoComDefeito, SandboxObservado, Tema};
 
+pub use editor::{BuscaNoProjeto, Documento, EstadoDoDocumento, EstadoDoEditor, TextoAberto};
 pub use git::{Diferenca, EstadoDoGit, PedidoDeSenha};
 pub use local::Local;
 
@@ -86,6 +88,7 @@ pub struct Sessao {
     com_janelas: bool,
     locais: BTreeMap<Identificador, Local>,
     git: BTreeMap<Identificador, EstadoDoGit>,
+    editor: BTreeMap<Identificador, EstadoDoEditor>,
     senhas_pedidas: BTreeMap<IdTarefa, PedidoDeSenha>,
 }
 
@@ -108,6 +111,7 @@ impl Default for Sessao {
             com_janelas: false,
             locais: BTreeMap::new(),
             git: BTreeMap::new(),
+            editor: BTreeMap::new(),
             senhas_pedidas: BTreeMap::new(),
         }
     }
@@ -252,7 +256,9 @@ impl Sessao {
             _ => match id.espec().grupo {
                 Grupo::Local => self.motivo_local(id),
                 Grupo::Git => self.motivo_git(id),
-                _ if matches!(id, C::VerExecucao | C::VerGit) => {
+                Grupo::Arquivo => self.motivo_editor(id),
+                _ if matches!(id, C::Localizar | C::IrParaLinha | C::FecharArquivo) => self.motivo_editor(id),
+                _ if matches!(id, C::VerExecucao | C::VerGit | C::VerEditor) => {
                     self.projeto_ativo().is_none().then(|| SEM_PROJETO.into())
                 }
                 _ => None,
@@ -354,11 +360,13 @@ impl Sessao {
                 self.motor = SituacaoDoMotor::Verificando;
                 let mut efeitos = self.iniciar();
                 efeitos.extend(self.ver_repositorio());
+                efeitos.extend(self.ver_editor());
                 efeitos
             }
             _ => match id.espec().grupo {
                 Grupo::Local => self.executar_local(id),
                 Grupo::Git => self.executar_git(id),
+                _ if id == C::SalvarArquivo => self.salvar_arquivo(),
                 _ => Vec::new(),
             },
         }
@@ -561,6 +569,15 @@ impl Sessao {
                 return self.arquivos_mudaram(&projeto, mudanca, quando);
             }
             Evento::RepositorioVisto { projeto, visto } => return self.repositorio_visto(&projeto, visto),
+            Evento::ArquivosListados { projeto, arquivos } => self.arquivos_listados(&projeto, arquivos),
+            Evento::ArquivoLido { projeto, caminho, lido } => self.arquivo_lido(&projeto, &caminho, lido),
+            Evento::ArquivoGravado { projeto, caminho, resultado } => {
+                return self.arquivo_gravado(&projeto, &caminho, resultado);
+            }
+            Evento::ArquivoCriado { projeto, caminho, resultado } => {
+                return self.arquivo_criado(&projeto, caminho, resultado);
+            }
+            Evento::BuscaConcluida { projeto, numero, achados } => self.busca_concluida(&projeto, numero, achados),
             Evento::DiferencaVista { projeto, arquivo, texto } => self.diferenca_vista(&projeto, &arquivo, texto),
         }
         Vec::new()

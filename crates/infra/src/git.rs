@@ -5,6 +5,8 @@
 
 mod respostas;
 
+use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::io::{ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -41,6 +43,18 @@ impl GitPelaLinhaDeComando {
     #[must_use]
     pub fn perguntando_no_terminal(self, sim: bool) -> Self {
         Self { perguntar_no_terminal: sim, ..self }
+    }
+
+    /// Os arquivos do repositório e os novos que o Git não ignora, em ordem. `None` se a
+    /// raiz do projeto não for a de um repositório.
+    pub(crate) fn arquivos(&self, projeto: &Projeto) -> Option<Resultado<BTreeSet<PathBuf>>> {
+        let git = self.em(projeto);
+        git.conferir().ok()?;
+        let args = ["ls-files", "--cached", "--others", "--exclude-standard", "-z"];
+        Some(git.saida(&args, b"").map(|saida| {
+            let nomes = saida.split(|b| *b == 0).filter(|nome| !nome.is_empty());
+            nomes.map(|nome| OsStr::from_bytes(nome).into()).collect()
+        }))
     }
 
     fn em<'a>(&'a self, projeto: &'a Projeto) -> Git<'a> {

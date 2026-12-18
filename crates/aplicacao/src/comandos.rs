@@ -16,6 +16,7 @@ pub enum Grupo {
     Log,
     Local,
     Git,
+    Arquivo,
     Teste,
     Visao,
     Aplicativo,
@@ -29,6 +30,7 @@ impl Grupo {
             Self::Log => "Logs",
             Self::Local => "Na máquina",
             Self::Git => "Git",
+            Self::Arquivo => "Editor",
             Self::Teste => "Testes",
             Self::Visao => "Exibir",
             Self::Aplicativo => "Aplicativo",
@@ -48,6 +50,9 @@ pub struct Atalho {
 impl Atalho {
     const fn ctrl(tecla: &'static str) -> Option<Self> {
         Some(Self { ctrl: true, shift: false, alt: false, tecla })
+    }
+    const fn ctrl_shift(tecla: &'static str) -> Option<Self> {
+        Some(Self { ctrl: true, shift: true, alt: false, tecla })
     }
     const fn so(tecla: &'static str) -> Option<Self> {
         Some(Self { ctrl: false, shift: false, alt: false, tecla })
@@ -142,6 +147,11 @@ comandos! {
     DesfazerCommit: "git.desfazer_commit", "Desfazer o último commit", "undo-2", Git, None, Pronto, Some("git desfazer-commit");
     CancelarMerge: "git.cancelar_merge", "Cancelar o merge…", "circle-x", Git, None, Pronto, Some("git cancelar-merge");
 
+    AbrirArquivo: "arquivo.abrir", "Abrir arquivo…", "file-text", Arquivo, Atalho::ctrl("O"), Pronto, Some("arquivo ver");
+    NovoArquivo: "arquivo.novo", "Novo arquivo…", "file-plus", Arquivo, None, Pronto, Some("arquivo criar");
+    SalvarArquivo: "arquivo.salvar", "Salvar arquivo", "save", Arquivo, Atalho::ctrl("S"), Pronto, Some("arquivo salvar");
+    BuscarNoProjeto: "arquivo.buscar", "Buscar no projeto", "folder-search", Arquivo, Atalho::ctrl_shift("F"), Pronto, Some("arquivo buscar");
+
     NovoCenario: "teste.novo", "Novo cenário", "flask-conical", Teste, None, Planejado, None;
     ExecutarCenarios: "teste.executar", "Executar cenários", "list-checks", Teste, None, Planejado, None;
 
@@ -149,6 +159,10 @@ comandos! {
     VerInstancias: "visao.instancias", "Ver instâncias", "boxes", Visao, Atalho::ctrl("1"), Pronto, None;
     VerExecucao: "visao.execucao", "Ver execução", "monitor", Visao, Atalho::ctrl("2"), Pronto, None;
     VerGit: "visao.git", "Ver o Git", "git-branch", Visao, Atalho::ctrl("G"), Pronto, None;
+    VerEditor: "visao.editor", "Ver o editor", "file-text", Visao, Atalho::ctrl("3"), Pronto, None;
+    Localizar: "visao.localizar", "Localizar e substituir no arquivo", "search", Visao, Atalho::ctrl("F"), Pronto, None;
+    IrParaLinha: "visao.ir_para_linha", "Ir para a linha…", "arrow-right-to-line", Visao, Atalho::ctrl("J"), Pronto, None;
+    FecharArquivo: "visao.fechar_arquivo", "Fechar arquivo", "x", Visao, Atalho::ctrl_shift("W"), Pronto, None;
     AlternarAcoes: "visao.painel_acoes", "Mostrar ou ocultar as ações", "panel-left", Visao, Atalho::ctrl("B"), Pronto, None;
     AlternarDetalhes: "visao.painel_detalhes", "Mostrar ou ocultar os detalhes", "info", Visao, Atalho::ctrl("D"), Pronto, None;
 

@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ppgs_aplicacao::falsos::{GitFalso, MaquinaFalsa, PreferenciasNaMemoria, area};
+use ppgs_aplicacao::falsos::{ArquivosFalsos, GitFalso, MaquinaFalsa, PreferenciasNaMemoria, area};
 use ppgs_aplicacao::motor_falso::{Falha, MotorFalso};
 use ppgs_aplicacao::{FonteDeLog, ProjetoComDefeito, RepositorioDeProjetos, SituacaoDoMotor};
 use ppgs_dominio::{AntesDoCommit, Estado, Execucao, ExecucaoLocal, Imagem, Limites, Observacao, Sandbox};
@@ -54,13 +54,15 @@ struct Mundo {
     motor: Arc<MotorFalso>,
     maquina: MaquinaFalsa,
     git: GitFalso,
+    arquivos: ArquivosFalsos,
     preferencias: PreferenciasNaMemoria,
 }
 
 impl Mundo {
     fn novo(motor: Arc<MotorFalso>, tema: Tema) -> Self {
         let preferencias = PreferenciasNaMemoria::com(Preferencias { tema, ..Default::default() });
-        Self { motor, maquina: MaquinaFalsa::nova(), git: GitFalso::novo(), preferencias }
+        let arquivos = ArquivosFalsos::demonstracao();
+        Self { motor, maquina: MaquinaFalsa::nova(), git: GitFalso::novo(), arquivos, preferencias }
     }
 
     fn abrir(&self) -> Janela {
@@ -71,6 +73,7 @@ impl Mundo {
                 processos: Arc::new(self.maquina.clone()),
                 janelas: Arc::new(self.maquina.clone()),
                 repositorios: Arc::new(self.git.clone()),
+                arquivos: Arc::new(self.arquivos.clone()),
             },
             preferencias: Box::new(self.preferencias.clone()),
             abrir: |_| Ok(()),

@@ -1,9 +1,11 @@
 //! Tudo o que a GUI faz, sem janela: para scripts, agentes e testes.
 
+mod arquivo;
 mod git;
 mod local;
 
 use std::io::Write as _;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::channel;
 
@@ -80,6 +82,11 @@ enum Comando {
         #[command(subcommand)]
         comando: git::Comando,
     },
+    /// Lê, cria, salva e procura nos arquivos de um projeto
+    Arquivo {
+        #[command(subcommand)]
+        comando: arquivo::Comando,
+    },
     /// Remove um sandbox, com as instâncias e os dados delas
     Remover {
         sandbox: String,
@@ -128,6 +135,12 @@ fn mostrar(linha: &str) {
     }
 }
 
+/// Os caminhos são relativos à raiz do projeto, como `git estado` e `arquivo listar` os
+/// mostram; um absoluto dentro dela também serve.
+fn na_raiz(projeto: &Projeto, caminho: PathBuf) -> PathBuf {
+    caminho.strip_prefix(&projeto.raiz).map(PathBuf::from).unwrap_or(caminho)
+}
+
 fn progresso(mensagem: &str) {
     eprintln!("{mensagem}");
 }
@@ -168,6 +181,7 @@ impl Aplicacao {
                 local::executar(&self.pastas, &projeto, &comando)
             }
             Comando::Git { comando } => git::executar(&self.pastas, &self.projeto(comando.projeto())?, comando),
+            Comando::Arquivo { comando } => arquivo::executar(&self.pastas, &self.projeto(comando.projeto())?, comando),
             Comando::Remover { sandbox, sim } => self.remover(&sandbox, sim),
         }
     }
@@ -322,7 +336,7 @@ mod testes {
     use super::*;
 
     /// A regra "tudo que a GUI faz, a CLI também faz": um comando novo que mexe em
-    /// sandbox, instância, projeto ou Git precisa dizer qual subcomando faz o mesmo.
+    /// sandbox, instância, projeto, Git ou arquivo precisa dizer qual subcomando faz o mesmo.
     #[test]
     fn todo_comando_que_age_sobre_o_mundo_tem_equivalente_na_cli() {
         let cli = Cli::command();
@@ -334,7 +348,10 @@ mod testes {
                     comando.nome
                 ),
                 None => {
-                    let age = matches!(comando.grupo, Grupo::Sandbox | Grupo::Instancia | Grupo::Local | Grupo::Git);
+                    let age = matches!(
+                        comando.grupo,
+                        Grupo::Sandbox | Grupo::Instancia | Grupo::Local | Grupo::Git | Grupo::Arquivo
+                    );
                     assert!(!age, "{} sem CLI", comando.nome)
                 }
             }

@@ -249,6 +249,9 @@ impl Sessao {
         }
         // Mesmo com outra leitura a caminho: ela pode ter começado antes da operação.
         estado.lendo += 1;
-        vec![Efeito::VerRepositorio(Box::new(projeto))]
+        let mut efeitos = vec![Efeito::VerRepositorio(Box::new(projeto))];
+        // Trocar de branch, puxar ou descartar muda os arquivos abertos no editor.
+        efeitos.extend(self.reler_arquivos(id));
+        efeitos
     }
 }

@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use ppgs_dominio::{
-    AreaDeTrabalho, Identificador, Instancia, OndeAbrir, OperacaoGit, Projeto, Rede, RefInstancia, Repositorio, Sandbox,
+    AreaDeTrabalho, Conteudo, Identificador, Instancia, OndeAbrir, OperacaoGit, Projeto, Rede, RefInstancia,
+    Repositorio, Sandbox,
 };
 
 use crate::logs::Fluxo;
@@ -252,6 +253,35 @@ pub trait Repositorios: Send + Sync {
     fn destrancar(&self, chave: &Path, senha: &Senha) -> Result<bool, String>;
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ErroDeArquivo {
+    #[error("O arquivo mudou por fora desde que foi aberto")]
+    MudouPorFora,
+    #[error("O arquivo não existe")]
+    NaoExiste,
+    #[error("Não é um arquivo de texto em UTF-8")]
+    NaoEhTexto,
+    #[error("O arquivo é grande demais para editar aqui (mais de {0} KB)")]
+    GrandeDemais(u64),
+    #[error("{0}")]
+    Outro(String),
+}
+
+/// Os arquivos de um projeto. Os caminhos são relativos à raiz, e nenhum sai dela, nem
+/// por um link.
+pub trait ArquivosDoProjeto: Send + Sync {
+    /// Os arquivos que fazem parte do projeto, em ordem: sem o que o Git ignora.
+    fn listar(&self, projeto: &Projeto) -> Result<Vec<PathBuf>, String>;
+
+    fn ler(&self, projeto: &Projeto, caminho: &Path) -> Result<Conteudo, ErroDeArquivo>;
+
+    /// Troca o conteúdo de uma vez: quem lê no meio vê o de antes ou o novo.
+    fn gravar(&self, projeto: &Projeto, caminho: &Path, conteudo: &Conteudo) -> Result<(), ErroDeArquivo>;
+
+    /// Cria um arquivo vazio, e as pastas que faltarem. Nunca toca em um que já existe.
+    fn criar(&self, projeto: &Projeto, caminho: &Path) -> Result<(), ErroDeArquivo>;
+}
+
 /// Os adaptadores que a aplicação usa, escolhidos na raiz de composição.
 #[derive(Clone)]
 pub struct Portas {
@@ -260,6 +290,7 @@ pub struct Portas {
     pub processos: Arc<dyn ProcessosLocais>,
     pub janelas: Arc<dyn Janelas>,
     pub repositorios: Arc<dyn Repositorios>,
+    pub arquivos: Arc<dyn ArquivosDoProjeto>,
 }
 
 /// Um `projeto.toml` que não pôde ser lido, e por quê.

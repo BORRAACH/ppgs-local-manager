@@ -4,11 +4,15 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use ppgs_dominio::{
-    AreaDeTrabalho, Identificador, Instancia, OperacaoGit, PedidoDeSandbox, Projeto, RefInstancia, Repositorio, Sandbox,
+    AreaDeTrabalho, Consulta, Conteudo, Identificador, Instancia, OperacaoGit, PedidoDeSandbox, Projeto, RefInstancia,
+    Repositorio, Sandbox,
 };
 
 use crate::logs::FonteDeLog;
-use crate::portas::{ErroDoMotor, LinhaBruta, ProjetoComDefeito, RegistroLocal, SandboxObservado, Senha};
+use crate::portas::{
+    ErroDeArquivo, ErroDoMotor, LinhaBruta, ProjetoComDefeito, RegistroLocal, SandboxObservado, Senha,
+};
+use crate::servicos_arquivos::Achados;
 use crate::servicos_locais::ArquivosMudados;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -86,6 +90,29 @@ pub enum Efeito {
         chave: PathBuf,
         senha: Senha,
     },
+    ListarArquivos(Box<Projeto>),
+    /// Lê cada um e conta como ele está no disco.
+    LerArquivos {
+        projeto: Box<Projeto>,
+        caminhos: Vec<PathBuf>,
+    },
+    /// Grava se o arquivo ainda estiver como a base.
+    GravarArquivo {
+        projeto: Box<Projeto>,
+        caminho: PathBuf,
+        base: Option<Conteudo>,
+        novo: Conteudo,
+    },
+    CriarArquivo {
+        projeto: Box<Projeto>,
+        caminho: PathBuf,
+    },
+    BuscarNoProjeto {
+        projeto: Box<Projeto>,
+        /// Qual busca é esta: só a resposta da última interessa.
+        numero: u64,
+        consulta: Consulta,
+    },
 }
 
 /// Um arquivo cuja diferença se quer ver, e de que lado da fila.
@@ -150,5 +177,29 @@ pub enum Evento {
         projeto: Identificador,
         arquivo: ArquivoVisto,
         texto: Result<String, String>,
+    },
+    ArquivosListados {
+        projeto: Identificador,
+        arquivos: Result<Vec<PathBuf>, String>,
+    },
+    ArquivoLido {
+        projeto: Identificador,
+        caminho: PathBuf,
+        lido: Result<Conteudo, ErroDeArquivo>,
+    },
+    ArquivoGravado {
+        projeto: Identificador,
+        caminho: PathBuf,
+        resultado: Result<(), ErroDeArquivo>,
+    },
+    ArquivoCriado {
+        projeto: Identificador,
+        caminho: PathBuf,
+        resultado: Result<(), ErroDeArquivo>,
+    },
+    BuscaConcluida {
+        projeto: Identificador,
+        numero: u64,
+        achados: Result<Achados, String>,
     },
 }

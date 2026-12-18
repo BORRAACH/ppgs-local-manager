@@ -1,20 +1,23 @@
-//! Um processo, uma área de trabalho e um repositório de mentira, para os testes e
+//! Um processo, uma área de trabalho, arquivos e um repositório de mentira, para os testes e
 //! para o modo de demonstração. Os sandboxes têm o próprio: [`crate::motor_falso`].
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
 use ppgs_dominio::{
-    AreaDeTrabalho, ArquivoAlterado, Branch, Commit, Guardado, Identificador, Mudanca, OperacaoGit, Projeto,
+    AreaDeTrabalho, ArquivoAlterado, Branch, Commit, Conteudo, Guardado, Identificador, Mudanca, OperacaoGit, Projeto,
     Repositorio,
 };
+#[cfg(test)]
+use ppgs_dominio::{Execucao, ExecucaoLocal, Imagem, Limites, Observacao};
 
 use crate::logs::Fluxo;
 use crate::portas::{
-    Acompanhamento, ErroDoGit, Janela, Janelas, LinhaBruta, Preferencias, ProcessoVisto, ProcessosLocais,
-    RegistroLocal, RepositorioDePreferencias, Repositorios, Senha, Varredura,
+    Acompanhamento, ArquivosDoProjeto, ErroDeArquivo, ErroDoGit, Janela, Janelas, LinhaBruta, Preferencias,
+    ProcessoVisto, ProcessosLocais, RegistroLocal, RepositorioDePreferencias, Repositorios, Senha, Varredura,
 };
 
 fn trancar<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -371,5 +374,142 @@ impl Repositorios for GitFalso {
             }
         }
         Ok(())
+    }
+}
+
+/// Os arquivos de um projeto, em memória.
+#[derive(Clone, Default)]
+pub struct ArquivosFalsos(Arc<Mutex<BTreeMap<PathBuf, String>>>);
+
+impl ArquivosFalsos {
+    pub fn com(arquivos: &[(&str, &str)]) -> Self {
+        Self(Arc::new(Mutex::new(arquivos.iter().map(|(c, t)| (c.into(), (*t).to_owned())).collect())))
+    }
+
+    pub fn demonstracao() -> Self {
+        Self::com(&[
+            ("README.md", "# PPGS System\n\nGestão de pedidos para pizzaria.\n"),
+            (
+                "config/malha.json",
+                "{\n  \"porta\": 45000,\n  \"descoberta\": true,\n  \"nomes\": [\"caixa\", null]\n}\n",
+            ),
+            ("controllers/salaoController.py", SALAO_PY),
+            ("main.py", "import sys\n\nfrom controllers.salaoController import SalaoController\n\nsys.exit(0)\n"),
+            ("pyproject.toml", "[project]\nname = \"ppgs-system\"  # o nome do pacote\nversion = \"1.0\"\n"),
+            ("qml/pages/salao/Salao.qml", SALAO_QML),
+            ("services/novoServico.py", "class NovoServico:\n    pass\n"),
+        ])
+    }
+
+    pub fn texto(&self, caminho: &str) -> Option<String> {
+        trancar(&self.0).get(Path::new(caminho)).cloned()
+    }
+
+    /// Outro programa grava o arquivo; com `None`, o apaga.
+    pub fn mudar_por_fora(&self, caminho: &str, texto: Option<&str>) {
+        let mut arquivos = trancar(&self.0);
+        match texto {
+            Some(texto) => arquivos.insert(caminho.into(), texto.to_owned()),
+            None => arquivos.remove(Path::new(caminho)),
+        };
+    }
+}
+
+impl ArquivosDoProjeto for ArquivosFalsos {
+    fn listar(&self, _: &Projeto) -> Result<Vec<PathBuf>, String> {
+        Ok(trancar(&self.0).keys().cloned().collect())
+    }
+
+    fn ler(&self, _: &Projeto, caminho: &Path) -> Result<Conteudo, ErroDeArquivo> {
+        match trancar(&self.0).get(caminho) {
+            Some(texto) if texto.contains('\0') => Err(ErroDeArquivo::NaoEhTexto),
+            Some(texto) => Ok(Conteudo::do_disco(texto.clone())),
+            None => Err(ErroDeArquivo::NaoExiste),
+        }
+    }
+
+    fn gravar(&self, _: &Projeto, caminho: &Path, conteudo: &Conteudo) -> Result<(), ErroDeArquivo> {
+        trancar(&self.0).insert(caminho.to_owned(), conteudo.para_o_disco());
+        Ok(())
+    }
+
+    fn criar(&self, _: &Projeto, caminho: &Path) -> Result<(), ErroDeArquivo> {
+        let mut arquivos = trancar(&self.0);
+        if arquivos.contains_key(caminho) {
+            return Err(ErroDeArquivo::Outro("já existe um arquivo com esse nome".into()));
+        }
+        arquivos.insert(caminho.to_owned(), String::new());
+        Ok(())
+    }
+}
+
+const SALAO_PY: &str = r#""""O salão: mesas e comandas."""
+from PySide6.QtCore import QObject, Signal, Slot
+
+CAPACIDADE = 42
+
+
+class SalaoController(QObject):
+    """Liga a tela do salão aos serviços."""
+
+    mesaAberta = Signal(int)
+
+    def __init__(self, servico):
+        super().__init__()
+        self._servico = servico
+
+    @Slot(int, result=bool)
+    def abrirMesa(self, numero: int) -> bool:
+        # Uma mesa aberta duas vezes perderia a primeira comanda.
+        if numero > CAPACIDADE or self._servico.aberta(numero):
+            return False
+        self._servico.abrir(numero, f"Mesa {numero}")
+        self.mesaAberta.emit(numero)
+        return True
+"#;
+
+const SALAO_QML: &str = r##"import QtQuick
+import QtQuick.Controls
+
+// O mapa das mesas
+Item {
+    id: salao
+    property int colunas: 6
+    readonly property color fundo: "#faf7f2"
+
+    function abrir(numero) {
+        return salaoController.abrirMesa(numero)
+    }
+
+    Button {
+        text: qsTr("Abrir mesa")
+        onClicked: salao.abrir(1)
+    }
+}
+"##;
+
+/// Um projeto qualquer, para os testes desta camada.
+#[cfg(test)]
+pub fn projeto() -> Projeto {
+    Projeto {
+        id: Identificador::novo("app").unwrap(),
+        nome: "App".into(),
+        descricao: String::new(),
+        raiz: "/codigo".into(),
+        imagem: Imagem { dockerfile: "/Dockerfile".into(), dependencias: Vec::new() },
+        execucao: Execucao {
+            comando: vec!["app".into()],
+            pasta_codigo: "/app".into(),
+            pasta_dados: "/dados".into(),
+            ambiente: BTreeMap::new(),
+            ocultar: Vec::new(),
+        },
+        limites: Limites::default(),
+        local: Some(ExecucaoLocal {
+            comando: vec!["app".into()],
+            ambiente: BTreeMap::new(),
+            observar: Observacao::default(),
+        }),
+        antes_do_commit: None,
     }
 }

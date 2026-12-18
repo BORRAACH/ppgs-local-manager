@@ -8,7 +8,7 @@ use ppgs_aplicacao::{Repositorios, servicos_git};
 use ppgs_dominio::{ArquivoAlterado, Mudanca, OperacaoGit as O, Projeto, Repositorio};
 use ppgs_infra::{GitPelaLinhaDeComando, Pastas};
 
-use crate::{Resultado, mostrar, progresso};
+use crate::{Resultado, mostrar, na_raiz, progresso};
 
 #[derive(Subcommand)]
 pub enum Comando {
@@ -216,12 +216,6 @@ pub fn executar(pastas: &Pastas, projeto: &Projeto, comando: Comando) -> Resulta
     servicos_git::operar(&git, projeto, &operacao, &mut progresso).map_err(|e| e.to_string())?;
     progresso(&operacao.textos().1);
     Ok(())
-}
-
-/// Os caminhos são relativos à raiz do projeto, como `git estado` os mostra; um
-/// absoluto dentro dela também serve.
-fn na_raiz(projeto: &Projeto, caminho: PathBuf) -> PathBuf {
-    caminho.strip_prefix(&projeto.raiz).map(PathBuf::from).unwrap_or(caminho)
 }
 
 fn todos_na_raiz(projeto: &Projeto, caminhos: Vec<PathBuf>) -> Vec<PathBuf> {

@@ -3,18 +3,19 @@
 use std::sync::Arc;
 
 use clap::Parser;
-use ppgs_aplicacao::falsos::{GitFalso, MaquinaFalsa, PreferenciasNaMemoria};
+use ppgs_aplicacao::falsos::{ArquivosFalsos, GitFalso, MaquinaFalsa, PreferenciasNaMemoria};
 use ppgs_aplicacao::motor_falso::MotorFalso;
 use ppgs_aplicacao::{Portas, RepositorioDePreferencias};
 use ppgs_infra::{
-    Docker, GitPelaLinhaDeComando, Hyprland, Pastas, PreferenciasEmToml, ProcessosNaMaquina, ProjetosEmPastas, pastas,
+    ArquivosNaPasta, Docker, GitPelaLinhaDeComando, Hyprland, Pastas, PreferenciasEmToml, ProcessosNaMaquina,
+    ProjetosEmPastas, pastas,
 };
 use ppgs_ui::{Dependencias, Gerenciador, ID_DO_APLICATIVO};
 
 #[derive(Parser)]
 #[command(name = "gerenciador", about = "Interface do PPGS Local Manager", version)]
 struct Args {
-    /// Troca o Docker, os processos e o Git por versões de mentira, para conhecer a interface
+    /// Troca o Docker, os processos, o Git e os arquivos por versões de mentira, para conhecer a interface
     #[arg(long)]
     demonstracao: bool,
 }
@@ -32,6 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             processos: Arc::new(maquina.clone()),
             janelas: Arc::new(maquina),
             repositorios: Arc::new(GitFalso::demonstracao()),
+            arquivos: Arc::new(ArquivosFalsos::demonstracao()),
         }
     } else {
         Portas {
@@ -40,6 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             processos: Arc::new(ProcessosNaMaquina::novo(pastas.locais())),
             janelas: Arc::new(Hyprland::default()),
             repositorios: Arc::new(GitPelaLinhaDeComando::novo(pastas.execucao.clone())),
+            arquivos: Arc::new(ArquivosNaPasta::novo(GitPelaLinhaDeComando::novo(pastas.execucao.clone()))),
         }
     };
     let gravadas = PreferenciasEmToml::nova(&pastas.config);

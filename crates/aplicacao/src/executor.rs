@@ -14,8 +14,8 @@ use crate::eventos::{ArquivoVisto, Efeito, Evento, IdTarefa};
 use crate::logs::FonteDeLog;
 use crate::portas::{Acompanhamento, ErroDoGit, MotorDeSandbox, Portas, ProcessoVisto};
 use crate::servicos::{self, Operacao};
-use crate::servicos_git;
 use crate::servicos_locais::{self, Vigia};
+use crate::{servicos_arquivos, servicos_git};
 
 /// Intervalo entre tentativas de voltar a observar um motor que sumiu.
 const NOVA_TENTATIVA: Duration = Duration::from_secs(5);
@@ -38,6 +38,9 @@ struct Contexto {
     vigiados: Arc<Mutex<HashMap<Identificador, Vigiado>>>,
     /// Ler o repositório e enviar o retrato também é uma coisa só.
     repositorio: Arc<Mutex<()>>,
+    /// Também para os arquivos: uma leitura de antes de uma gravação, contada depois
+    /// dela, pareceria uma mudança feita por fora.
+    disco: Arc<Mutex<()>>,
     fechando: Arc<AtomicBool>,
 }
 
@@ -71,6 +74,7 @@ impl Executor {
             logs: Arc::default(),
             vigiados: Arc::default(),
             repositorio: Arc::default(),
+            disco: Arc::default(),
             fechando: Arc::default(),
         };
         (Self { contexto }, receptor)
@@ -187,6 +191,31 @@ impl Contexto {
                     }
                     Err(erro) => self.enviar(Evento::TarefaConcluida { tarefa, resultado: Err(erro) }),
                 }
+            }
+            Efeito::ListarArquivos(projeto) => {
+                let arquivos = self.portas.arquivos.listar(&projeto);
+                self.enviar(Evento::ArquivosListados { projeto: projeto.id, arquivos });
+            }
+            Efeito::LerArquivos { projeto, caminhos } => {
+                for caminho in caminhos {
+                    let _ordem = trancar(&self.disco);
+                    let lido = self.portas.arquivos.ler(&projeto, &caminho);
+                    self.enviar(Evento::ArquivoLido { projeto: projeto.id.clone(), caminho, lido });
+                }
+            }
+            Efeito::GravarArquivo { projeto, caminho, base, novo } => {
+                let _ordem = trancar(&self.disco);
+                let arquivos = &*self.portas.arquivos;
+                let resultado = servicos_arquivos::salvar(arquivos, &projeto, &caminho, base.as_ref(), &novo);
+                self.enviar(Evento::ArquivoGravado { projeto: projeto.id, caminho, resultado });
+            }
+            Efeito::CriarArquivo { projeto, caminho } => {
+                let resultado = self.portas.arquivos.criar(&projeto, &caminho);
+                self.enviar(Evento::ArquivoCriado { projeto: projeto.id, caminho, resultado });
+            }
+            Efeito::BuscarNoProjeto { projeto, numero, consulta } => {
+                let achados = servicos_arquivos::buscar(&*self.portas.arquivos, &projeto, &consulta);
+                self.enviar(Evento::BuscaConcluida { projeto: projeto.id, numero, achados });
             }
         }
     }

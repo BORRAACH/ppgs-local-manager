@@ -1,41 +1,15 @@
-use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use ppgs_dominio::{
-    AreaDeTrabalho, Execucao, ExecucaoLocal, Imagem, Limites, Observacao, OndeAbrir, OperacaoGit, Rede,
-};
+use ppgs_dominio::{AreaDeTrabalho, Consulta, OndeAbrir, OperacaoGit, Rede};
 
 use super::*;
-use crate::falsos::{GitFalso, MaquinaFalsa, area};
+use crate::falsos::{ArquivosFalsos, GitFalso, MaquinaFalsa, area, projeto};
 use crate::motor_falso::{Falha, MotorFalso};
 use crate::portas::{Portas, ProcessosLocais, RepositorioDeProjetos};
 use crate::{ErroDoMotor, Executor};
-
-fn projeto() -> Projeto {
-    Projeto {
-        id: Identificador::novo("app").unwrap(),
-        nome: "App".into(),
-        descricao: String::new(),
-        raiz: "/codigo".into(),
-        imagem: Imagem { dockerfile: "/Dockerfile".into(), dependencias: Vec::new() },
-        execucao: Execucao {
-            comando: vec!["app".into()],
-            pasta_codigo: "/app".into(),
-            pasta_dados: "/dados".into(),
-            ambiente: BTreeMap::new(),
-            ocultar: Vec::new(),
-        },
-        limites: Limites::default(),
-        local: Some(ExecucaoLocal {
-            comando: vec!["app".into()],
-            ambiente: BTreeMap::new(),
-            observar: Observacao::default(),
-        }),
-        antes_do_commit: None,
-    }
-}
 
 struct UmProjeto;
 impl RepositorioDeProjetos for UmProjeto {
@@ -52,6 +26,7 @@ struct Bancada {
     motor: MotorFalso,
     maquina: MaquinaFalsa,
     git: GitFalso,
+    arquivos: ArquivosFalsos,
 }
 
 impl Bancada {
@@ -61,17 +36,19 @@ impl Bancada {
 
     fn com(motor: MotorFalso, maquina: MaquinaFalsa) -> Self {
         let git = GitFalso::novo();
+        let arquivos = ArquivosFalsos::com(&[("a.py", "um\n"), ("b.py", "dois\n")]);
         let portas = Portas {
             motor: Arc::new(motor.clone()),
             projetos: Arc::new(UmProjeto),
             processos: Arc::new(maquina.clone()),
             janelas: Arc::new(maquina.clone()),
             repositorios: Arc::new(git.clone()),
+            arquivos: Arc::new(arquivos.clone()),
         };
         let (executor, eventos) = Executor::novo(portas, || {});
         let sessao = Sessao::default();
         sessao.iniciar().into_iter().for_each(|e| executor.executar(e));
-        let mut bancada = Self { sessao, executor, eventos, motor, maquina, git };
+        let mut bancada = Self { sessao, executor, eventos, motor, maquina, git, arquivos };
         bancada.ate("motor e projetos", |s| *s.motor() != SituacaoDoMotor::Verificando && !s.projetos().is_empty());
         bancada
     }
@@ -454,4 +431,149 @@ fn sem_projeto_aberto_os_comandos_dele_dizem_o_que_falta() {
     for id in [IdComando::IniciarLocal, IdComando::Enviar, IdComando::VerGit] {
         assert_eq!(b.sessao.motivo_desabilitado(id).as_deref(), Some("Abra um projeto primeiro"));
     }
+}
+
+// ── Editor ───────────────────────────────────────────────────────────────────
+
+fn texto<'a>(sessao: &'a Sessao, caminho: &str) -> Option<&'a TextoAberto> {
+    sessao.editor_ativo()?.documento(Path::new(caminho))?.aberto()
+}
+
+impl Bancada {
+    /// Com o projeto aberto e este arquivo no editor.
+    fn editando(caminho: &str) -> Self {
+        let mut bancada = Self::com_projeto(MaquinaFalsa::nova());
+        bancada.abrir_arquivo(caminho);
+        bancada
+    }
+
+    fn abrir_arquivo(&mut self, caminho: &str) {
+        let efeitos = self.sessao.abrir_arquivo(caminho.into());
+        self.realizar(efeitos);
+        self.ate("o arquivo abrir", |s| texto(s, caminho).is_some());
+    }
+
+    fn reler(&mut self) {
+        let efeitos = self.sessao.ver_editor();
+        self.realizar(efeitos);
+        self.ate("a releitura", |s| s.editor_ativo().is_some_and(|e| e.lendo == 0 && !e.listando));
+    }
+
+    fn escrever(&mut self, caminho: &str, novo: &str) {
+        self.sessao.escrever(Path::new(caminho), novo.into());
+    }
+}
+
+#[test]
+fn salvar_grava_e_o_que_se_digitou_enquanto_isso_continua_por_salvar() {
+    let mut b = Bancada::editando("a.py");
+    assert!(b.sessao.motivo_desabilitado(IdComando::SalvarArquivo).is_some(), "nada mudou ainda");
+    b.escrever("a.py", "dois\n");
+    let efeitos = b.sessao.executar(IdComando::SalvarArquivo);
+    b.escrever("a.py", "dois\ntres\n");
+    assert!(b.sessao.executar(IdComando::SalvarArquivo).is_empty(), "uma gravação por vez");
+    b.realizar(efeitos);
+    b.ate("a gravação", |s| s.motivo_desabilitado(IdComando::SalvarArquivo).is_none());
+    assert_eq!(b.arquivos.texto("a.py").as_deref(), Some("dois\n"));
+    assert_eq!(b.sessao.nao_salvos(), [(&projeto().id, Path::new("a.py"))]);
+    b.comando(IdComando::SalvarArquivo);
+    b.ate("a segunda", |s| s.nao_salvos().is_empty());
+    assert_eq!(b.arquivos.texto("a.py").as_deref(), Some("dois\ntres\n"));
+}
+
+#[test]
+fn sem_nada_por_salvar_o_texto_acompanha_o_disco() {
+    let mut b = Bancada::editando("a.py");
+    b.arquivos.mudar_por_fora("a.py", Some("de fora\n"));
+    b.reler();
+    let aberto = texto(&b.sessao, "a.py").unwrap();
+    assert_eq!((aberto.texto(), aberto.nao_salvo()), ("de fora\n", false));
+}
+
+#[test]
+fn mudar_aqui_e_por_fora_exige_escolher_qual_versao_fica() {
+    for (do_disco, no_fim) in [(true, "de fora\n"), (false, "daqui\n")] {
+        let mut b = Bancada::editando("a.py");
+        b.escrever("a.py", "daqui\n");
+        b.arquivos.mudar_por_fora("a.py", Some("de fora\n"));
+        // A tela ainda não sabe: é a gravação que descobre.
+        b.comando(IdComando::SalvarArquivo);
+        b.ate("o conflito", |s| texto(s, "a.py").is_some_and(TextoAberto::em_conflito));
+        assert_eq!(erros(&mut b.sessao).len(), 1);
+        assert_eq!(b.arquivos.texto("a.py").as_deref(), Some("de fora\n"), "nada foi gravado por cima");
+        assert!(b.sessao.motivo_desabilitado(IdComando::SalvarArquivo).is_some());
+
+        b.sessao.resolver_conflito(Path::new("a.py"), do_disco);
+        assert_eq!(texto(&b.sessao, "a.py").unwrap().texto(), no_fim);
+        b.comando(IdComando::SalvarArquivo);
+        b.ate("tudo salvo", |s| s.nao_salvos().is_empty());
+        assert_eq!(b.arquivos.texto("a.py").as_deref(), Some(no_fim));
+    }
+}
+
+#[test]
+fn um_arquivo_apagado_por_fora_nao_leva_o_texto_junto_e_salvar_o_recria() {
+    let mut b = Bancada::editando("a.py");
+    b.arquivos.mudar_por_fora("a.py", None);
+    b.reler();
+    assert!(texto(&b.sessao, "a.py").is_some_and(|t| t.sumiu() && t.texto() == "um\n"));
+    b.comando(IdComando::SalvarArquivo);
+    b.ate("a gravação", |s| s.nao_salvos().is_empty());
+    assert_eq!(b.arquivos.texto("a.py").as_deref(), Some("um\n"));
+}
+
+#[test]
+fn fechar_a_aba_do_projeto_guarda_o_que_falta_salvar() {
+    let mut b = Bancada::editando("a.py");
+    b.escrever("a.py", "pela metade");
+    b.comando(IdComando::FecharAba);
+    assert_eq!(b.sessao.nao_salvos().len(), 1);
+    let efeitos = b.sessao.abrir_projeto(&projeto().id);
+    b.realizar(efeitos);
+    assert_eq!(texto(&b.sessao, "a.py").unwrap().texto(), "pela metade");
+}
+
+#[test]
+fn fechar_um_arquivo_mostra_o_vizinho() {
+    let mut b = Bancada::editando("a.py");
+    b.abrir_arquivo("b.py");
+    b.sessao.fechar_arquivo(Path::new("b.py"));
+    assert_eq!(b.sessao.editor_ativo().unwrap().ativo().unwrap().caminho, Path::new("a.py"));
+    b.sessao.fechar_arquivo(Path::new("a.py"));
+    assert!(b.sessao.editor_ativo().unwrap().ativo().is_none());
+    assert!(b.sessao.motivo_desabilitado(IdComando::FecharArquivo).is_some());
+}
+
+#[test]
+fn criar_um_arquivo_o_abre_e_nunca_passa_por_cima_de_outro() {
+    let mut b = Bancada::com_projeto(MaquinaFalsa::nova());
+    // Sem a lista lida, quem percebe que ele já existe é o disco.
+    let efeitos = b.sessao.criar_arquivo("a.py");
+    b.realizar(efeitos);
+    b.ate("a recusa", |s| !s.avisos.is_empty());
+    assert_eq!(erros(&mut b.sessao).len(), 1);
+    assert_eq!(b.arquivos.texto("a.py").as_deref(), Some("um\n"));
+
+    let efeitos = b.sessao.criar_arquivo("pasta/novo.py");
+    b.realizar(efeitos);
+    b.ate("o novo abrir", |s| texto(s, "pasta/novo.py").is_some());
+    b.ate("a lista", |s| s.editor_ativo().is_some_and(|e| e.arquivos.is_some()));
+    assert!(b.sessao.motivo_para_criar("pasta/novo.py").is_some());
+    assert!(b.sessao.criar_arquivo("../fora.py").is_empty());
+}
+
+#[test]
+fn so_a_resposta_da_ultima_busca_aparece() {
+    let mut b = Bancada::com_projeto(MaquinaFalsa::nova());
+    let consulta = |texto: &str| Consulta { texto: texto.into(), diferencia_caixa: false };
+    let mut efeitos = b.sessao.buscar_no_projeto(consulta("um"));
+    efeitos.extend(b.sessao.buscar_no_projeto(consulta("dois")));
+    efeitos.reverse();
+    b.realizar(efeitos);
+    b.ate("a busca", |s| {
+        s.editor_ativo().and_then(|e| e.busca.as_ref()).is_some_and(|b| matches!(b.achados, Some(Ok(_))))
+    });
+    let achados = b.sessao.editor_ativo().unwrap().busca.as_ref().unwrap().achados.clone().unwrap().unwrap();
+    assert_eq!(achados.arquivos.len(), 1);
+    assert_eq!(achados.arquivos[0].0, Path::new("b.py"));
 }
