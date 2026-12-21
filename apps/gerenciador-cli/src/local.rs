@@ -9,7 +9,7 @@ use clap::Subcommand;
 use ppgs_aplicacao::servicos_locais::{self, FreioDeReinicio, Vigia};
 use ppgs_aplicacao::{Janelas, ProcessoVisto, ProcessosLocais, RepositorioDePreferencias};
 use ppgs_dominio::{AreaDeTrabalho, OndeAbrir, Projeto};
-use ppgs_infra::{Hyprland, Pastas, PreferenciasEmToml, ProcessosNaMaquina};
+use ppgs_infra::{Hyprland, Pastas, PreferenciasEmToml, ProcessosNaMaquina, pastas};
 
 use crate::{Resultado, mostrar, progresso};
 
@@ -31,6 +31,8 @@ pub enum Comando {
     Parar { projeto: String },
     /// Encerra e inicia de novo, no mesmo workspace
     Reiniciar { projeto: String },
+    /// Abre no navegador o projeto que está rodando
+    Abrir { projeto: String },
     /// Mostra se está rodando e em que workspace
     Estado { projeto: String },
     /// Mostra o log
@@ -53,6 +55,7 @@ impl Comando {
             Self::Iniciar { projeto, .. }
             | Self::Parar { projeto }
             | Self::Reiniciar { projeto }
+            | Self::Abrir { projeto }
             | Self::Estado { projeto }
             | Self::Logs { projeto, .. }
             | Self::Vigiar { projeto } => projeto,
@@ -96,6 +99,7 @@ pub fn executar(pastas: &Pastas, projeto: &Projeto, comando: &Comando) -> Result
             maquina.posicionar(projeto, pid, area.as_ref());
             Ok(())
         }
+        Comando::Abrir { .. } => maquina.abrir(projeto),
         Comando::Estado { .. } => {
             maquina.estado(projeto);
             Ok(())
@@ -136,6 +140,16 @@ impl Maquina {
             let roda = || self.processos.ver(projeto).processo == ProcessoVisto::Rodando { pid };
             servicos_locais::posicionar(&*self.janelas, pid, area, &roda, &|| ());
         }
+    }
+
+    fn abrir(&self, projeto: &Projeto) -> Resultado {
+        let endereco = projeto.local.as_ref().and_then(|l| l.endereco());
+        let endereco = endereco.ok_or_else(|| format!("{} não tem local.porta no projeto.toml", projeto.nome))?;
+        if !matches!(self.processos.ver(projeto).processo, ProcessoVisto::Rodando { .. }) {
+            return Err(format!("{} não está rodando (inicie com: local iniciar {})", projeto.nome, projeto.id));
+        }
+        println!("{endereco}");
+        pastas::abrir(endereco.as_ref())
     }
 
     fn estado(&self, projeto: &Projeto) {

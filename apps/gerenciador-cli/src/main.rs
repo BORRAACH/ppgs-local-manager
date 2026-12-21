@@ -1,8 +1,10 @@
 //! Tudo o que a GUI faz, sem janela: para scripts, agentes e testes.
 
+mod ambiente;
 mod arquivo;
 mod git;
 mod local;
+mod testar;
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -11,9 +13,9 @@ use std::sync::mpsc::channel;
 
 use clap::{Parser, Subcommand};
 use ppgs_aplicacao::servicos::{self, Operacao};
-use ppgs_aplicacao::{Fluxo, MotorDeSandbox, RepositorioDeProjetos};
+use ppgs_aplicacao::{Atualizador, Fluxo, MotorDeSandbox, RepositorioDeProjetos};
 use ppgs_dominio::{Estado, Identificador, Instancia, PedidoDeSandbox, Projeto, Rede, RefInstancia, Sandbox};
-use ppgs_infra::{Docker, Pastas, ProjetosEmPastas};
+use ppgs_infra::{AtualizacaoPeloCodigo, Docker, Pastas, ProjetosEmPastas, pastas};
 
 #[derive(Parser)]
 #[command(name = "gerenciador-cli", about = "PPGS Local Manager pela linha de comando", version)]
@@ -87,6 +89,15 @@ enum Comando {
         #[command(subcommand)]
         comando: arquivo::Comando,
     },
+    /// Roda projetos juntos e mostra o que passa entre eles
+    Ambiente {
+        #[command(subcommand)]
+        comando: ambiente::Comando,
+    },
+    /// Roda os cenários de teste em containers só deles
+    Testar(testar::Testar),
+    /// Compila a versão mais recente do gerenciador e a instala em ~/.local/bin
+    Atualizar,
     /// Remove um sandbox, com as instâncias e os dados delas
     Remover {
         sandbox: String,
@@ -182,8 +193,31 @@ impl Aplicacao {
             }
             Comando::Git { comando } => git::executar(&self.pastas, &self.projeto(comando.projeto())?, comando),
             Comando::Arquivo { comando } => arquivo::executar(&self.pastas, &self.projeto(comando.projeto())?, comando),
+            Comando::Ambiente { comando } => ambiente::executar(&self.pastas, &self.projetos, comando),
+            Comando::Testar(pedido) => testar::executar(&self.pastas, &self.projetos, &pedido),
+            Comando::Atualizar => self.atualizar(),
             Comando::Remover { sandbox, sim } => self.remover(&sandbox, sim),
         }
+    }
+
+    fn atualizar(&self) -> Resultado {
+        let instalado = pastas::instalado().ok_or("defina HOME para saber onde instalar")?;
+        let dados = self.pastas.dados.clone();
+        let atualizador = AtualizacaoPeloCodigo::do_instalado(pastas::repositorio(), instalado.clone(), dados);
+        if atualizador.procurar()?.is_none() {
+            println!("{} já está na versão mais recente", instalado.display());
+            return Ok(());
+        }
+        let mut etapa = String::new();
+        let mut contar = |avanco: ppgs_aplicacao::Avanco| {
+            if avanco.etapa != etapa {
+                progresso(&avanco.etapa);
+                etapa = avanco.etapa;
+            }
+        };
+        atualizador.instalar(&mut contar, &|| false)?;
+        println!("{}", instalado.display());
+        Ok(())
     }
 
     fn projetos(&self) -> Resultado {
@@ -218,7 +252,8 @@ impl Aplicacao {
             return Ok(());
         }
         for s in &sandboxes {
-            println!("{}\t{}\trede: {}", s.id, s.projeto, s.rede.rotulo().to_lowercase());
+            let projeto = s.projeto.as_ref().map_or("(ambiente)", Identificador::como_str);
+            println!("{}\t{projeto}\trede: {}", s.id, s.rede.rotulo().to_lowercase());
             for i in &s.instancias {
                 println!("  {}\t{}", i.nome, descrever(i));
             }
@@ -232,8 +267,10 @@ impl Aplicacao {
 
     fn adicionar(&self, id: &str) -> Resultado {
         let sandbox = self.sandbox(&Identificador::novo(id).map_err(texto)?)?;
-        let projeto = self.projeto(sandbox.projeto.como_str())?;
-        let nova = Instancia::nova(sandbox.proximo_nome().map_err(texto)?);
+        let projeto = self.projeto(
+            sandbox.projeto.as_ref().ok_or("as instâncias deste sandbox vêm da descrição do ambiente")?.como_str(),
+        )?;
+        let nova = Instancia::nova(sandbox.proximo_nome().map_err(texto)?, projeto.id.clone());
         servicos::adicionar_instancia(&self.motor, &projeto, &sandbox, &nova, &mut progresso).map_err(texto)?;
         println!("{}", sandbox.referencia(&nova.nome));
         Ok(())
@@ -301,13 +338,14 @@ fn em_json(sandbox: &Sandbox) -> serde_json::Value {
         .collect();
     serde_json::json!({
         "id": sandbox.id.como_str(),
-        "projeto": sandbox.projeto.como_str(),
+        "projeto": sandbox.projeto.as_ref().map(Identificador::como_str),
         "rede": sandbox.rede.rotulo(),
         "instancias": instancias,
     })
 }
 
 fn main() -> ExitCode {
+    ppgs_infra::escuta::se_for_a_escuta();
     env_logger::init();
     let cli = Cli::parse();
     let Some(pastas) = Pastas::do_usuario() else {
@@ -336,7 +374,7 @@ mod testes {
     use super::*;
 
     /// A regra "tudo que a GUI faz, a CLI também faz": um comando novo que mexe em
-    /// sandbox, instância, projeto, Git ou arquivo precisa dizer qual subcomando faz o mesmo.
+    /// sandbox, instância, projeto, Git, arquivo ou ambiente precisa dizer qual subcomando faz o mesmo.
     #[test]
     fn todo_comando_que_age_sobre_o_mundo_tem_equivalente_na_cli() {
         let cli = Cli::command();
@@ -350,7 +388,12 @@ mod testes {
                 None => {
                     let age = matches!(
                         comando.grupo,
-                        Grupo::Sandbox | Grupo::Instancia | Grupo::Local | Grupo::Git | Grupo::Arquivo
+                        Grupo::Sandbox
+                            | Grupo::Instancia
+                            | Grupo::Local
+                            | Grupo::Git
+                            | Grupo::Arquivo
+                            | Grupo::Ambiente
                     );
                     assert!(!age, "{} sem CLI", comando.nome)
                 }
