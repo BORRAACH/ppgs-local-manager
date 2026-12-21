@@ -8,8 +8,8 @@ apps/gerenciador (GUI)   apps/gerenciador-cli     ligam os adaptadores
         │                        │
      crates/ui (egui)            │
         └──────────┬─────────────┘
-          crates/aplicacao   ◄──  crates/infra    portas │ Docker, processos,
-                   │                                     │ Hyprland, Git, arquivos, TOML
+          crates/aplicacao   ◄──  crates/infra    portas │ Docker, processos, escuta,
+                   │                                     │ Hyprland, Git, arquivos, TOML, cargo
                    │
           crates/dominio                          tipos e regras, sem E/S
 ```
@@ -34,6 +34,21 @@ O texto em edição também mora na `Sessao`, e não no campo da tela: é por el
 o que falta salvar, o que mudou por fora e o que perguntar ao sair. Salvar relê o arquivo
 na hora e recusa se ele não for mais o que se abriu.
 
+A **atualização do gerenciador** segue o mesmo caminho: a `Sessao` sabe se há versão nova, em
+que pé ela está e se algo se perderia ao fechar; `infra/src/atualizacao.rs` compila e troca o
+executável; e o `main` da GUI abre o novo depois que a janela fecha.
+
+Um **ambiente** são projetos rodando juntos, em containers de um mesmo sandbox ou direto na
+máquina. Entre eles há uma **escuta**, um processo à parte
+que repassa (ou simula) cada requisição e a grava em `trafego.jsonl`. O `Executor` acompanha
+esse arquivo e manda uma `TrocaVista` por linha; `aplicacao/src/trafego.rs` junta as trocas de
+um mesmo pedido. A GUI, a CLI e os testes leem o mesmo arquivo, e nenhum deles precisa estar
+aberto enquanto os programas conversam.
+
+Cada troca é conferida com o **contrato** da rota, que é do domínio. Um **cenário** é uma lista de
+passos; `aplicacao/src/cenarios.rs` sobe um ambiente só para ele, usa as mesmas portas que a
+interface usa e devolve um `Relatorio`. A `Sessao` só sabe quais há, qual roda e como terminaram.
+
 ## Padrões e o que cada um resolve
 
 | Padrão | Onde | Por quê |
@@ -44,7 +59,11 @@ na hora e recusa se ele não for mais o que se abriu.
 | Máquina de estados | `dominio/instancia.rs` | Impede parar o que já parou ou perder uma queda |
 | Observer por canal | `Executor` e `request_repaint` | Logs e eventos chegam sem a tela ficar perguntando |
 | Reconciliação | `Sessao::reconciliar` | O Docker, o `/proc` e o Git são a verdade: reabrir reencontra o que roda |
-| Repository | `RepositorioDeProjetos`, `…DePreferencias` | O formato em disco pode mudar sozinho |
+| Proxy reverso | `infra/escuta.rs` | Ver e atrapalhar a conversa sem mudar nenhum dos programas |
+| Contrato verificável | `dominio/contrato.rs` | Diz qual dos lados quebrou o combinado, e em que campo |
+| Interpretador | `dominio/cenario.rs`, `aplicacao/cenarios.rs` | Um teste é um arquivo, que a tela e a CLI rodam igual |
+| Correlação | `aplicacao/trafego.rs` | Vários envios com a mesma chave contam a história de um pedido só |
+| Repository | `RepositorioDeProjetos`, `…DeCenarios`, `…DePreferencias` | O formato em disco pode mudar sozinho |
 | Composition root | `apps/*/main.rs` | Os adaptadores são escolhidos em um lugar só |
 
 ## O que evitamos
@@ -62,10 +81,16 @@ na hora e recusa se ele não for mais o que se abriu.
 | Criar um comando | `comandos.rs`, depois `Sessao::motivo_para` e `executar`, e a CLI |
 | Pô-lo no painel esquerdo | `catalogo.rs` |
 | Criar uma tela | `ui/src/telas/` e o `Modo` em `app.rs` |
+| A loja com que um ambiente começa | `ambientes/<ambiente>/dados/<serviço>/` |
+| Outra falha a provocar | `Falha` em `dominio/src/trafego.rs` e `infra/src/escuta.rs` |
+| O combinado entre dois projetos | Os `.json` em `ambientes/<ambiente>/contratos/` |
+| Outro cenário | Só um `.toml` em `cenarios/`: [cenarios.md](cenarios.md) |
+| Outra ação de cenário | `Acao` em `dominio/src/cenario.rs`, `aplicacao/src/cenarios.rs` e `infra/src/cenarios.rs` |
 | Outro motor de sandbox | Implementar `MotorDeSandbox` em `infra` |
 | Outro gerenciador de janelas | Implementar `Janelas` em `infra` |
 | Uma operação de Git | `OperacaoGit` em `dominio`, `infra/src/git.rs` e a CLI |
 | Colorir outra linguagem | `ui/src/sintaxe.rs` |
 | Outro software | Só um `projeto.toml`, sem código |
+| Outros projetos rodando juntos | Só um `.toml` em `ambientes/` |
 
 As decisões registradas estão em [adr/](adr/).

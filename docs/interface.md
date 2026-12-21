@@ -4,23 +4,38 @@ As ideias vêm do PdfCraft: o documento dele é, aqui, o sandbox ou o projeto.
 
 | PdfCraft | Aqui |
 |---|---|
-| Home | Início: projetos, sandboxes e o que falta configurar |
-| Uma aba por documento | Uma aba por sandbox ou projeto, com o ícone do pior estado dentro dele |
-| Barra de modos | Sandbox: Instâncias, Logs e Testes. Projeto: Execução, Git e Editor |
+| Home | Início: projetos, ambientes, sandboxes e o que falta configurar |
+| Uma aba por documento | Uma aba por sandbox, projeto ou ambiente, com o ícone do pior estado dentro dele |
+| Barra de modos | Sandbox: Instâncias, Logs e Testes. Projeto: Execução, Git e Editor. Ambiente: Tráfego, Logs e Testes |
 | "All tools" | Ações do que está aberto, desenhadas a partir de `catalogo.rs` |
 | Páginas | Cartões de instância, ou o log |
-| Painel direito | Detalhes da instância ou do projeto; no Git e no editor, a largura é toda do arquivo |
+| Painel direito | Detalhes da instância ou do projeto; no Git, no editor e no ambiente, a largura é toda do conteúdo |
 | Paleta (Ctrl+K) | Igual, com todos os comandos |
 
 ## Interação
 
 - **Três caminhos para cada ação:** botão perto do objeto, painel de ações e paleta.
   Todos executam o mesmo comando.
+- **As ações do Git ficam recolhidas** no painel: um clique em "Git" as mostra ou esconde.
+  Recolhidas, continuam nos atalhos e na paleta. Quem recolhe é o `catalogo.rs`.
 - **Selecionar e agir.** Um clique no cartão seleciona, dois abrem o log. Os botões
   do cartão agem sobre ele sem seleção prévia.
 - **Onde abrir.** O pop-up só aparece ao iniciar, com um workspace lembrado e a
   preferência em "Perguntar". Esc desiste de iniciar. A caixa "Lembrar" fica no fim, e
   a escolha sempre pode ser trocada no modo Execução. Reinícios nunca perguntam.
+- **Um site** não tem janela: no lugar do workspace aparece "Abrir no navegador".
+- **Tráfego.** A lista começa pelos pedidos, que é o que se procura; um clique filtra as
+  requisições pelo código dele e mostra por onde passou. O que se repete o tempo todo (consultas
+  vazias) fica escondido, com a contagem à vista. O resultado vai em número e em cor.
+- **Fora do contrato** é um alerta na lista, ao lado do código da resposta: um 201 também pode não
+  cumprir o combinado. Aberta, a requisição lista os campos.
+- **Enviar, repetir e editar.** A resposta se abre sozinha no Tráfego, e a requisição diz que foi o
+  gerenciador quem a fez.
+- **Testes.** Cada cenário mostra os passos antes de rodar, o andamento enquanto roda e, se falhar, o
+  passo e o motivo no próprio cartão. Um de cada vez; os outros dizem que estão na espera.
+- **Onde rodar** só aparece com tudo parado, que é quando dá para mudar. Rodando, vira um selo.
+- **Provocar uma falha** é uma escolha sempre visível, com a explicação em alerta enquanto vale:
+  ninguém deve esquecer uma falha ligada.
 - **Senha da chave SSH.** O pop-up vem da operação, não de um botão: aparece quando o
   remoto a exige. Com a senha certa, a mesma operação continua; com a errada, ele
   continua aberto e diz. Esc desiste só daquela operação.
@@ -38,6 +53,10 @@ As ideias vêm do PdfCraft: o documento dele é, aqui, o sandbox ou o projeto.
   lembra disso.
 - **Trabalho demorado** aparece no canto, com o passo atual. Enquanto isso, o
   sandbox ocupado recusa outros comandos e diz por quê; o resto continua livre.
+- **Versão nova.** O convite para atualizar aparece sozinho uma vez por sessão, e nunca por
+  cima de um diálogo ou de quem está escrevendo. A mesma janela oferece, mostra o progresso e
+  explica a falha. No meio, só "Cancelar" a fecha. Com algo por salvar ou uma tarefa em
+  andamento, o botão espera e diz o motivo.
 - **Avisos:** sucesso some em seis segundos; erro fica.
 - **Log:** rola junto com o fim enquanto você estiver no fim. Subiu, ele para; a
   tecla End retoma.
@@ -60,8 +79,8 @@ As ideias vêm do PdfCraft: o documento dele é, aqui, o sandbox ou o projeto.
 ## Componentes
 
 Use os de `crates/ui/src/componentes.rs` (`botao`, `botao_de_icone`, `linha`,
-`linha_de_arquivo`, `aba`, `cartao`, `selo`, `busca`, `campo`, `campo_de_senha`, `caixa`,
-`escolha`, `alerta`, `vazio`). Eles já trazem foco visível, nome acessível e motivo quando
+`linha_que_abre`, `linha_de_arquivo`, `aba`, `cartao`, `selo`, `busca`, `campo`, `campo_de_senha`, `caixa`,
+`escolha`, `opcao`, `alerta`, `progresso`, `vazio`). Eles já trazem foco visível, nome acessível e motivo quando
 desabilitados. Para um comando, prefira `Cena::botao` e
 `Cena::icone`, que consultam a sessão.
 
@@ -69,3 +88,6 @@ desabilitados. Para um comando, prefira `Cena::botao` e
 
 Vêm da tabela de comandos, e a paleta mostra todos. Enquanto se digita em um campo,
 as teclas sem Ctrl são do texto, menos as de função.
+
+Ctrl+W fecha o que está na frente: no editor, o arquivo; sem arquivo na tela, a aba do
+projeto ou sandbox. Ctrl+Shift+W fecha sempre a aba.
