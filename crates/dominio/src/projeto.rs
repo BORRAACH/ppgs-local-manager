@@ -58,7 +58,17 @@ pub struct ExecucaoLocal {
     /// Um programa com `/` no nome é relativo à raiz do projeto.
     pub comando: Vec<String>,
     pub ambiente: BTreeMap<String, String>,
+    /// Onde ele atende, se for feito para o navegador, e não para uma janela própria.
+    pub porta: Option<u16>,
     pub observar: Observacao,
+}
+
+impl ExecucaoLocal {
+    /// O endereço para abrir no navegador. `localhost`, e não um IP: só nele as páginas
+    /// sem HTTPS podem usar tudo o que o navegador oferece.
+    pub fn endereco(&self) -> Option<String> {
+        self.porta.map(|porta| format!("http://localhost:{porta}"))
+    }
 }
 
 /// Quais arquivos, ao mudar, pedem um reinício.

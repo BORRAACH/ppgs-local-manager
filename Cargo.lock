@@ -1456,6 +1456,7 @@ dependencies = [
  "ppgs-dominio",
  "ppgs-infra",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1689,6 +1690,12 @@ name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+
+[[package]]
+name = "httparse"
+version = "1.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "iana-time-zone"
@@ -2774,8 +2781,10 @@ dependencies = [
 name = "ppgs-aplicacao"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "log",
  "ppgs-dominio",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -2783,6 +2792,8 @@ dependencies = [
 name = "ppgs-dominio"
 version = "0.1.0"
 dependencies = [
+ "regex-lite",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -2790,6 +2801,8 @@ dependencies = [
 name = "ppgs-infra"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "httparse",
  "log",
  "ppgs-aplicacao",
  "ppgs-dominio",
@@ -2989,6 +3002,12 @@ dependencies = [
  "memchr",
  "regex-syntax",
 ]
+
+[[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 
 [[package]]
 name = "regex-syntax"

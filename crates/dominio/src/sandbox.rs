@@ -22,11 +22,13 @@ impl Rede {
     }
 }
 
-/// Um ambiente isolado com uma ou mais instâncias do mesmo projeto.
+/// Uma rede isolada com uma ou mais instâncias dentro.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sandbox {
     pub id: Identificador,
-    pub projeto: Identificador,
+    /// O projeto de todas as instâncias, e das que se adicionarem. `None` no sandbox de um
+    /// ambiente, em que quem diz o que roda é a descrição dele.
+    pub projeto: Option<Identificador>,
     pub rede: Rede,
     pub instancias: Vec<Instancia>,
 }
@@ -55,10 +57,10 @@ impl Sandbox {
         if !(1..=MAX_INSTANCIAS).contains(&pedido.quantidade) {
             return Err(PedidoInvalido::Quantidade(pedido.quantidade));
         }
-        let mut sandbox = Self { id, projeto: pedido.projeto.clone(), rede: pedido.rede, instancias: Vec::new() };
+        let mut sandbox = Self { id, projeto: Some(pedido.projeto.clone()), rede: pedido.rede, instancias: Vec::new() };
         for _ in 0..pedido.quantidade {
             let nome = sandbox.proximo_nome()?;
-            sandbox.instancias.push(Instancia::nova(nome));
+            sandbox.instancias.push(Instancia::nova(nome, pedido.projeto.clone()));
         }
         Ok(sandbox)
     }

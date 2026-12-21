@@ -26,6 +26,10 @@ log = "0.4"
 rustix = { version = "1", features = ["process"] }
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 tempfile = "3"
+# Só o cabeçalho HTTP da escuta: uma biblioteca inteira traria o tokio (docs/adr/0007).
+httparse = "1"
+# O formato dos campos nos contratos, sem o peso do `regex` (docs/adr/0009).
+regex-lite = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 # Interface: egui oficial, do crates.io (docs/adr/0001).

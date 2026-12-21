@@ -6,12 +6,14 @@ use crate::Identificador;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Instancia {
     pub nome: Identificador,
+    /// O projeto que ela roda: num sandbox de ambiente, cada uma roda o seu.
+    pub projeto: Identificador,
     pub estado: Estado,
 }
 
 impl Instancia {
-    pub fn nova(nome: Identificador) -> Self {
-        Self { nome, estado: Estado::Criando }
+    pub fn nova(nome: Identificador, projeto: Identificador) -> Self {
+        Self { nome, projeto, estado: Estado::Criando }
     }
 }
 

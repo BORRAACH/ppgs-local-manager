@@ -115,6 +115,21 @@ pub fn impede_caminho(caminho: &Path) -> Option<&'static str> {
     do_git.then_some("A pasta .git é do Git: mexer nela à mão pode estragar o repositório")
 }
 
+/// Troca cada `${nome}` pelo valor. Um nome desconhecido é erro: calado, o programa
+/// receberia um endereço sem sentido.
+pub fn preencher(texto: &str, achar: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
+    let mut pronto = String::new();
+    let mut resto = texto;
+    while let Some((antes, depois)) = resto.split_once("${") {
+        let (nome, seguinte) = depois.split_once('}').ok_or_else(|| format!("falta fechar a chave em {texto:?}"))?;
+        pronto.push_str(antes);
+        pronto.push_str(&achar(nome).ok_or_else(|| format!("${{{nome}}} não existe aqui"))?);
+        resto = seguinte;
+    }
+    pronto.push_str(resto);
+    Ok(pronto)
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;

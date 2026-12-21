@@ -29,6 +29,26 @@ impl Identificador {
         Ok(Self(texto))
     }
 
+    /// O que sobra de um título: `Pedido às 20h` vira `pedido-as-20h`. `None` sem letras.
+    pub fn de_titulo(titulo: &str) -> Option<Self> {
+        const ACENTOS: [(&str, char); 7] =
+            [("áàâãä", 'a'), ("éèêë", 'e'), ("íìîï", 'i'), ("óòôõö", 'o'), ("úùûü", 'u'), ("ç", 'c'), ("ñ", 'n')];
+        // Folga para quem põe algo na frente.
+        const MAIOR: usize = 32;
+        let sem_acento = |c: char| ACENTOS.iter().find(|(com, _)| com.contains(c)).map_or(c, |(_, sem)| *sem);
+        let mut nome = String::new();
+        for c in titulo.to_lowercase().chars().map(sem_acento) {
+            if c.is_ascii_alphanumeric() {
+                nome.push(c);
+            } else if !nome.is_empty() && !nome.ends_with('-') {
+                nome.push('-');
+            }
+        }
+        nome.truncate(MAIOR);
+        let nome = nome.trim_end_matches('-');
+        nome.contains(|c: char| c.is_ascii_lowercase()).then(|| Self::novo(nome).ok()).flatten()
+    }
+
     pub fn como_str(&self) -> &str {
         &self.0
     }
@@ -43,6 +63,14 @@ impl fmt::Display for Identificador {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn um_titulo_vira_nome_de_arquivo() {
+        let de = |titulo: &str| Identificador::de_titulo(titulo).map(|id| id.to_string());
+        assert_eq!(de("  Pedido às 20h, de novo!").as_deref(), Some("pedido-as-20h-de-novo"));
+        assert_eq!(de(&"a ".repeat(60)).map(|n| n.len()), Some(31));
+        assert_eq!((de("123"), de("…")), (None, None));
+    }
 
     #[test]
     fn recusa_o_que_seria_perigoso_num_caminho_ou_comando() {
