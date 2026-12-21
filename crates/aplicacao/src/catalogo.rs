@@ -16,8 +16,11 @@ pub enum Matiz {
 pub enum Alvo {
     Sandbox,
     Projeto,
-    /// Os dois têm log.
-    Ambos,
+    Ambiente,
+    /// Um sandbox ou um ambiente.
+    ComCenarios,
+    /// Todos têm log.
+    Todos,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +28,8 @@ pub struct GrupoDeAcoes {
     pub alvo: Alvo,
     pub titulo: &'static str,
     pub matiz: Matiz,
+    /// O ícone do grupo que começa recolhido e abre com um clique; `None` fica sempre à vista.
+    pub recolhido: Option<&'static str>,
     pub comandos: &'static [IdComando],
 }
 
@@ -33,10 +38,12 @@ pub const CATALOGO: &[GrupoDeAcoes] = &[
         alvo: Alvo::Projeto,
         titulo: "Na máquina",
         matiz: Matiz::Verde,
+        recolhido: None,
         comandos: &[
             IdComando::IniciarLocal,
             IdComando::PararLocal,
             IdComando::ReiniciarLocal,
+            IdComando::AbrirNoNavegador,
             IdComando::AlternarReinicio,
         ],
     },
@@ -44,6 +51,7 @@ pub const CATALOGO: &[GrupoDeAcoes] = &[
         alvo: Alvo::Projeto,
         titulo: "Git",
         matiz: Matiz::Roxo,
+        recolhido: Some("git-branch"),
         comandos: &[
             IdComando::PrepararTudo,
             IdComando::RetirarTudo,
@@ -61,6 +69,7 @@ pub const CATALOGO: &[GrupoDeAcoes] = &[
         alvo: Alvo::Projeto,
         titulo: "Editor",
         matiz: Matiz::Azul,
+        recolhido: None,
         comandos: &[
             IdComando::AbrirArquivo,
             IdComando::NovoArquivo,
@@ -74,6 +83,7 @@ pub const CATALOGO: &[GrupoDeAcoes] = &[
         alvo: Alvo::Sandbox,
         titulo: "Sandbox",
         matiz: Matiz::Verde,
+        recolhido: None,
         comandos: &[
             IdComando::NovoSandbox,
             IdComando::AdicionarInstancia,
@@ -86,6 +96,7 @@ pub const CATALOGO: &[GrupoDeAcoes] = &[
         alvo: Alvo::Sandbox,
         titulo: "Instância selecionada",
         matiz: Matiz::Azul,
+        recolhido: None,
         comandos: &[
             IdComando::IniciarInstancia,
             IdComando::PararInstancia,
@@ -95,15 +106,30 @@ pub const CATALOGO: &[GrupoDeAcoes] = &[
         ],
     },
     GrupoDeAcoes {
-        alvo: Alvo::Ambos,
+        alvo: Alvo::Ambiente,
+        titulo: "Ambiente",
+        matiz: Matiz::Verde,
+        recolhido: None,
+        comandos: &[
+            IdComando::IniciarAmbiente,
+            IdComando::PararAmbiente,
+            IdComando::AbrirAmbiente,
+            IdComando::EnviarRequisicao,
+            IdComando::ApagarTrafego,
+        ],
+    },
+    GrupoDeAcoes {
+        alvo: Alvo::Todos,
         titulo: "Logs",
         matiz: Matiz::Laranja,
+        recolhido: None,
         comandos: &[IdComando::SeguirFim, IdComando::CopiarLog, IdComando::LimparLog],
     },
     GrupoDeAcoes {
-        alvo: Alvo::Sandbox,
+        alvo: Alvo::ComCenarios,
         titulo: "Testes",
         matiz: Matiz::Roxo,
-        comandos: &[IdComando::NovoCenario, IdComando::ExecutarCenarios],
+        recolhido: None,
+        comandos: &[IdComando::VerTestes, IdComando::ExecutarCenarios, IdComando::InterromperCenarios],
     },
 ];

@@ -2,6 +2,7 @@
 //! demonstração da GUI, que diz claramente que é uma simulação.
 
 use std::collections::{BTreeMap, HashSet};
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -12,7 +13,8 @@ use ppgs_dominio::{Identificador, Instancia, Projeto, Rede, RefInstancia, Sandbo
 
 use crate::logs::Fluxo;
 use crate::portas::{
-    Acompanhamento, ErroDoMotor, EstadoObservado, InstanciaObservada, LinhaBruta, MotorDeSandbox, SandboxObservado,
+    Acompanhamento, ErroDoMotor, EstadoObservado, InstanciaObservada, LinhaBruta, MotorDeSandbox, Saida,
+    SandboxObservado,
 };
 
 /// A operação que deve falhar na próxima vez, para testar caminhos de erro.
@@ -25,12 +27,16 @@ pub enum Falha {
 }
 
 struct Maquina {
+    projeto: Identificador,
+    variaveis: BTreeMap<String, String>,
+    comando: Vec<String>,
+    dono: Identificador,
     estado: EstadoObservado,
     linhas: Vec<LinhaBruta>,
 }
 
 struct Ambiente {
-    projeto: Identificador,
+    projeto: Option<Identificador>,
     rede: Rede,
     maquinas: BTreeMap<Identificador, Maquina>,
 }
@@ -42,6 +48,8 @@ struct Mundo {
     ambientes: BTreeMap<Identificador, Ambiente>,
     observadores: BTreeMap<u64, Observador>,
     falhas: HashSet<Falha>,
+    saidas: BTreeMap<String, Saida>,
+    arquivos: BTreeMap<RefInstancia, Vec<(PathBuf, String)>>,
 }
 
 #[derive(Default)]
@@ -127,9 +135,29 @@ impl MotorFalso {
         self.interior.mundo().falhas.insert(falha);
     }
 
+    /// O que um comando responde quando rodar dentro de qualquer instância.
+    pub fn responder(&self, comando: &str, codigo: i32, texto: &str) {
+        self.interior.mundo().saidas.insert(comando.to_owned(), Saida { codigo, texto: texto.to_owned() });
+    }
+
     /// Encerra uma instância como se o processo dela tivesse morrido.
     pub fn derrubar(&self, alvo: &RefInstancia, codigo: i32) {
         self.mudar(alvo, EstadoObservado::Encerrado { codigo });
+    }
+
+    /// As variáveis com que uma instância nasceu.
+    pub fn variaveis(&self, alvo: &RefInstancia) -> Option<BTreeMap<String, String>> {
+        self.interior.mundo().maquina(alvo).map(|m| m.variaveis.clone())
+    }
+
+    /// O comando com que uma instância nasceu, e de quem são os dados que ela usa.
+    pub fn comando(&self, alvo: &RefInstancia) -> Option<(Vec<String>, Identificador)> {
+        self.interior.mundo().maquina(alvo).map(|m| (m.comando.clone(), m.dono.clone()))
+    }
+
+    /// Os arquivos com que os dados de uma instância começaram.
+    pub fn arquivos(&self, alvo: &RefInstancia) -> Vec<(PathBuf, String)> {
+        self.interior.mundo().arquivos.get(alvo).cloned().unwrap_or_default()
     }
 
     pub fn escrever(&self, alvo: &RefInstancia, texto: &str) {
@@ -206,9 +234,27 @@ impl MotorDeSandbox for MotorFalso {
         Ok(())
     }
 
-    fn criar_instancia(&self, _: &Projeto, sandbox: &Sandbox, instancia: &Instancia) -> Result<(), ErroDoMotor> {
+    fn preparar_dados(&self, alvo: &RefInstancia, arquivos: &[(PathBuf, String)]) -> Result<(), ErroDoMotor> {
+        self.interior.mundo().arquivos.insert(alvo.clone(), arquivos.to_vec());
+        Ok(())
+    }
+
+    fn criar_instancia(
+        &self,
+        projeto: &Projeto,
+        sandbox: &Sandbox,
+        instancia: &Instancia,
+        dono: &Identificador,
+    ) -> Result<(), ErroDoMotor> {
         self.passo(Some(Falha::CriarInstancia))?;
-        let maquina = Maquina { estado: EstadoObservado::Rodando, linhas: Vec::new() };
+        let maquina = Maquina {
+            projeto: instancia.projeto.clone(),
+            variaveis: projeto.execucao.ambiente.clone(),
+            comando: projeto.execucao.comando.clone(),
+            dono: dono.clone(),
+            estado: EstadoObservado::Rodando,
+            linhas: Vec::new(),
+        };
         match self.interior.mundo().ambientes.get_mut(&sandbox.id) {
             Some(ambiente) => ambiente.maquinas.insert(instancia.nome.clone(), maquina),
             None => return Err(ErroDoMotor::Falha(format!("{} não existe", sandbox.id))),
@@ -216,6 +262,22 @@ impl MotorDeSandbox for MotorFalso {
         self.interior.escrever(&sandbox.referencia(&instancia.nome), Fluxo::Saida, "[simulação] instância no ar");
         self.interior.avisar();
         Ok(())
+    }
+
+    fn desfazer_instancia(&self, alvo: &RefInstancia) -> Result<(), ErroDoMotor> {
+        if let Some(ambiente) = self.interior.mundo().ambientes.get_mut(&alvo.sandbox) {
+            ambiente.maquinas.remove(&alvo.nome);
+        }
+        self.interior.avisar();
+        Ok(())
+    }
+
+    fn endereco_da_maquina(&self, _: &Identificador) -> Result<Ipv4Addr, ErroDoMotor> {
+        Ok(Ipv4Addr::LOCALHOST)
+    }
+
+    fn endereco(&self, alvo: &RefInstancia) -> Result<Ipv4Addr, ErroDoMotor> {
+        self.exigir(alvo).map(|()| Ipv4Addr::LOCALHOST)
     }
 
     fn iniciar(&self, alvo: &RefInstancia) -> Result<(), ErroDoMotor> {
@@ -230,6 +292,12 @@ impl MotorDeSandbox for MotorFalso {
         self.exigir(alvo)?;
         self.mudar(alvo, EstadoObservado::Encerrado { codigo: 143 });
         Ok(())
+    }
+
+    fn executar(&self, alvo: &RefInstancia, comando: &[String], _: Duration) -> Result<Saida, ErroDoMotor> {
+        self.passo(None)?;
+        self.exigir(alvo)?;
+        Ok(self.interior.mundo().saidas.get(&comando.join(" ")).cloned().unwrap_or_default())
     }
 
     fn remover_sandbox(&self, id: &Identificador) -> Result<(), ErroDoMotor> {
@@ -248,7 +316,11 @@ impl MotorDeSandbox for MotorFalso {
             instancias: a
                 .maquinas
                 .iter()
-                .map(|(nome, m)| InstanciaObservada { nome: nome.clone(), estado: m.estado })
+                .map(|(nome, m)| InstanciaObservada {
+                    nome: nome.clone(),
+                    projeto: m.projeto.clone(),
+                    estado: m.estado,
+                })
                 .collect(),
         };
         Ok(mundo.ambientes.iter().map(observar).collect())

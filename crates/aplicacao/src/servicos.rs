@@ -1,9 +1,9 @@
 //! As operações de mais de um passo, usadas pela CLI (direto) e pela GUI (pelo
 //! executor). Uma regra escrita aqui vale para as duas.
 
-use ppgs_dominio::{Estado, Identificador, Instancia, PedidoDeSandbox, Projeto, RefInstancia, Sandbox, Sinal};
+use ppgs_dominio::{Identificador, Instancia, PedidoDeSandbox, Projeto, RefInstancia, Sandbox};
 
-use crate::portas::{ErroDoMotor, EstadoObservado, MotorDeSandbox};
+use crate::portas::{ErroDoMotor, InstanciaObservada, MotorDeSandbox};
 
 /// Cria o sandbox e todas as instâncias. Ou tudo fica de pé, ou nada sobra: uma
 /// falha no meio desfaz o que esta chamada criou.
@@ -22,21 +22,48 @@ pub fn criar_sandbox(
     let feito =
         Sandbox::do_pedido(id.clone(), pedido).map_err(|e| ErroDoMotor::Falha(e.to_string())).and_then(|sandbox| {
             ao_reservar(&sandbox);
-            progresso("Criando a rede do sandbox…");
-            motor.criar_sandbox(&sandbox)?;
-            let total = sandbox.instancias.len();
-            for (i, instancia) in sandbox.instancias.iter().enumerate() {
-                progresso(&format!("Iniciando {} ({} de {total})…", instancia.nome, i + 1));
-                motor.criar_instancia(projeto, &sandbox, instancia)?;
-            }
+            criar_de_pe(motor, projeto, &sandbox, progresso)?;
             Ok(sandbox)
         });
-    feito.map_err(|erro| match motor.remover_sandbox(&id) {
+    feito.map_err(|erro| desfazer(motor, &id, erro))
+}
+
+/// O mesmo, para um sandbox que já tem nome.
+pub fn montar_sandbox(
+    motor: &dyn MotorDeSandbox,
+    projeto: &Projeto,
+    sandbox: &Sandbox,
+    progresso: &mut dyn FnMut(&str),
+) -> Result<(), ErroDoMotor> {
+    motor.verificar()?;
+    progresso("Preparando a imagem…");
+    motor.preparar_imagem(projeto, progresso)?;
+    criar_de_pe(motor, projeto, sandbox, progresso).map_err(|erro| desfazer(motor, &sandbox.id, erro))
+}
+
+fn criar_de_pe(
+    motor: &dyn MotorDeSandbox,
+    projeto: &Projeto,
+    sandbox: &Sandbox,
+    progresso: &mut dyn FnMut(&str),
+) -> Result<(), ErroDoMotor> {
+    progresso("Criando a rede do sandbox…");
+    motor.criar_sandbox(sandbox)?;
+    let total = sandbox.instancias.len();
+    for (i, instancia) in sandbox.instancias.iter().enumerate() {
+        progresso(&format!("Iniciando {} ({} de {total})…", instancia.nome, i + 1));
+        motor.criar_instancia(projeto, sandbox, instancia, &instancia.nome)?;
+    }
+    Ok(())
+}
+
+fn desfazer(motor: &dyn MotorDeSandbox, id: &Identificador, erro: ErroDoMotor) -> ErroDoMotor {
+    match motor.remover_sandbox(id) {
         Ok(()) => erro,
         Err(limpeza) => {
             ErroDoMotor::Falha(format!("{erro}\nAlém disso, o sandbox {id} não pôde ser desfeito: {limpeza}"))
         }
-    })
+    }
 }
 
 pub fn adicionar_instancia(
@@ -48,7 +75,7 @@ pub fn adicionar_instancia(
 ) -> Result<(), ErroDoMotor> {
     motor.preparar_imagem(projeto, progresso)?;
     progresso(&format!("Iniciando {}…", instancia.nome));
-    motor.criar_instancia(projeto, sandbox, instancia)
+    motor.criar_instancia(projeto, sandbox, instancia, &instancia.nome)
 }
 
 /// O que fazer com cada alvo de uma lista.
@@ -89,17 +116,10 @@ pub fn operar(
 /// Os sandboxes como estão agora, para quem não mantém uma sessão (a CLI).
 pub fn listar(motor: &dyn MotorDeSandbox) -> Result<Vec<Sandbox>, ErroDoMotor> {
     let observados = motor.listar()?;
-    let estado = |visto| {
-        let sinal = match visto {
-            EstadoObservado::Rodando => Sinal::Rodando,
-            EstadoObservado::Criado => Sinal::Encerrou { codigo: 0 },
-            EstadoObservado::Encerrado { codigo } => Sinal::Encerrou { codigo },
-        };
-        Estado::Criando.transitar(sinal).unwrap_or(Estado::Criando)
-    };
     let converter = |o: crate::SandboxObservado| {
-        let mut instancias: Vec<_> =
-            o.instancias.into_iter().map(|i| Instancia { nome: i.nome, estado: estado(i.estado) }).collect();
+        let instancia =
+            |i: InstanciaObservada| Instancia { nome: i.nome, projeto: i.projeto, estado: i.estado.estado() };
+        let mut instancias: Vec<_> = o.instancias.into_iter().map(instancia).collect();
         instancias.sort_by(|a, b| a.nome.cmp(&b.nome));
         Sandbox { id: o.id, projeto: o.projeto, rede: o.rede, instancias }
     };

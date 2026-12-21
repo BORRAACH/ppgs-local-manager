@@ -112,16 +112,22 @@ impl Sessao {
 
     pub(super) fn motivo_local(&self, id: IdComando) -> Option<String> {
         let Some(projeto) = self.projeto_ativo() else { return Some(SEM_PROJETO.into()) };
-        if projeto.local.is_none() {
+        let Some(local) = &projeto.local else {
             return Some("Este projeto não diz como rodar na máquina: falta [local] no projeto.toml".into());
-        }
+        };
         if id == IdComando::AlternarReinicio {
             return None;
+        }
+        if id == IdComando::AbrirNoNavegador && local.porta.is_none() {
+            return Some("Este projeto não abre no navegador: ele não tem local.porta no projeto.toml".into());
         }
         if let Some(tarefa) = self.tarefa_em(&Ocupa::Local(projeto.id.clone())) {
             return Some(format!("Aguarde: {}", tarefa.titulo));
         }
         let estado = self.locais.get(&projeto.id).map_or(Estado::Parada, |l| l.estado);
+        if id == IdComando::AbrirNoNavegador {
+            return (estado != Estado::Executando).then(|| "Inicie o projeto primeiro".into());
+        }
         let sinal = match id {
             IdComando::IniciarLocal => Sinal::PedidoDeInicio,
             IdComando::PararLocal => Sinal::PedidoDeParada,

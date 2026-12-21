@@ -2,13 +2,14 @@
 //! é um adaptador (`ppgs-infra`); o [`crate::motor_falso`] é outro.
 
 use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use ppgs_dominio::{
-    AreaDeTrabalho, Conteudo, Identificador, Instancia, OndeAbrir, OperacaoGit, Projeto, Rede, RefInstancia,
-    Repositorio, Sandbox,
+    Ambiente, AreaDeTrabalho, Cenario, Conteudo, Estado, Falha, Identificador, Instancia, Lugar, OndeAbrir,
+    OperacaoGit, Projeto, Rede, RefInstancia, Repositorio, Requisicao, Sandbox, Sinal, Troca,
 };
 
 use crate::logs::Fluxo;
@@ -34,16 +35,30 @@ pub enum EstadoObservado {
     },
 }
 
+impl EstadoObservado {
+    /// O mesmo, para quem só vê agora, sem saber o que aconteceu antes.
+    pub fn estado(self) -> Estado {
+        let sinal = match self {
+            Self::Rodando => Sinal::Rodando,
+            Self::Criado => Sinal::Encerrou { codigo: 0 },
+            Self::Encerrado { codigo } => Sinal::Encerrou { codigo },
+        };
+        Estado::Criando.transitar(sinal).unwrap_or(Estado::Criando)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstanciaObservada {
     pub nome: Identificador,
+    pub projeto: Identificador,
     pub estado: EstadoObservado,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SandboxObservado {
     pub id: Identificador,
-    pub projeto: Identificador,
+    /// `None` no sandbox de um ambiente.
+    pub projeto: Option<Identificador>,
     pub rede: Rede,
     pub instancias: Vec<InstanciaObservada>,
 }
@@ -54,6 +69,13 @@ pub struct LinhaBruta {
     /// Data e hora em RFC 3339 com largura fixa, comparável como texto.
     pub quando: Option<String>,
     pub fluxo: Fluxo,
+    pub texto: String,
+}
+
+/// O que um comando escreveu e como terminou.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Saida {
+    pub codigo: i32,
     pub texto: String,
 }
 
@@ -89,12 +111,35 @@ pub trait MotorDeSandbox: Send + Sync {
     /// Cria o ambiente, ainda sem instâncias.
     fn criar_sandbox(&self, sandbox: &Sandbox) -> Result<(), ErroDoMotor>;
 
-    /// Cria uma instância e a põe para rodar.
-    fn criar_instancia(&self, projeto: &Projeto, sandbox: &Sandbox, instancia: &Instancia) -> Result<(), ErroDoMotor>;
+    /// Põe na pasta de dados de uma instância os arquivos que ainda não estão lá: o caminho
+    /// dentro dela e o conteúdo.
+    fn preparar_dados(&self, alvo: &RefInstancia, arquivos: &[(PathBuf, String)]) -> Result<(), ErroDoMotor>;
+
+    /// Cria uma instância e a põe para rodar com os dados de `dono`: em geral ela mesma, ou
+    /// outra do mesmo sandbox com quem ela divide a pasta.
+    fn criar_instancia(
+        &self,
+        projeto: &Projeto,
+        sandbox: &Sandbox,
+        instancia: &Instancia,
+        dono: &Identificador,
+    ) -> Result<(), ErroDoMotor>;
+
+    /// Desfaz uma instância, se ela existir, sem tocar nos dados dela.
+    fn desfazer_instancia(&self, alvo: &RefInstancia) -> Result<(), ErroDoMotor>;
+
+    /// Em que endereço as instâncias de um sandbox alcançam esta máquina.
+    fn endereco_da_maquina(&self, sandbox: &Identificador) -> Result<Ipv4Addr, ErroDoMotor>;
+
+    /// Em que endereço esta máquina alcança uma instância. Pode mudar quando ela reinicia.
+    fn endereco(&self, alvo: &RefInstancia) -> Result<Ipv4Addr, ErroDoMotor>;
 
     fn iniciar(&self, alvo: &RefInstancia) -> Result<(), ErroDoMotor>;
 
     fn parar(&self, alvo: &RefInstancia) -> Result<(), ErroDoMotor>;
+
+    /// Roda um comando dentro de uma instância que está rodando. Passar do limite é erro.
+    fn executar(&self, alvo: &RefInstancia, comando: &[String], limite: Duration) -> Result<Saida, ErroDoMotor>;
 
     /// Remove o sandbox, as instâncias e os dados delas.
     fn remover_sandbox(&self, id: &Identificador) -> Result<(), ErroDoMotor>;
@@ -282,6 +327,120 @@ pub trait ArquivosDoProjeto: Send + Sync {
     fn criar(&self, projeto: &Projeto, caminho: &Path) -> Result<(), ErroDeArquivo>;
 }
 
+/// Em que pé está uma atualização do gerenciador.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Avanco {
+    /// De 0 a 1.
+    pub fracao: f32,
+    pub etapa: String,
+}
+
+/// Quem troca o gerenciador por uma versão mais nova dele mesmo.
+pub trait Atualizador: Send + Sync {
+    /// A versão mais recente, se não for a que está aberta. O erro diz por que esta cópia
+    /// não tem como se atualizar.
+    fn procurar(&self) -> Result<Option<String>, String>;
+
+    /// Prepara a versão mais recente e a põe no lugar desta, que continua rodando. Se
+    /// falhar ou `desistiu` passar a dizer que sim, a instalada fica como estava.
+    fn instalar(&self, avanco: &mut dyn FnMut(Avanco), desistiu: &dyn Fn() -> bool) -> Result<(), String>;
+}
+
+/// O que se sabe dos programas de um ambiente.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RegistroDoAmbiente {
+    /// Cada serviço e a escuta, na ordem em que sobem.
+    pub programas: Vec<(Identificador, Estado)>,
+    /// Onde rodam, ou rodaram da última vez.
+    pub lugar: Lugar,
+    /// A falha que se está provocando.
+    pub falha: Option<Falha>,
+}
+
+impl RegistroDoAmbiente {
+    pub fn roda(&self, programa: &Identificador) -> bool {
+        self.programas.iter().any(|(id, e)| id == programa && *e == Estado::Executando)
+    }
+
+    pub fn escuta_roda(&self) -> bool {
+        self.programas.iter().any(|(id, e)| id.como_str() == Ambiente::ESCUTA && *e == Estado::Executando)
+    }
+
+    pub fn algo_roda(&self) -> bool {
+        self.programas.iter().any(|(_, e)| *e == Estado::Executando)
+    }
+
+    /// Rodando só com tudo de pé. Uma queda vale mais que o resto: é ela que pede atenção.
+    pub fn estado(&self) -> Estado {
+        let queda = self.programas.iter().map(|(_, e)| *e).find(|e| matches!(e, Estado::Falhou { .. }));
+        let todos = self.programas.iter().all(|(_, e)| *e == Estado::Executando);
+        match queda {
+            Some(falhou) => falhou,
+            None if todos && !self.programas.is_empty() => Estado::Executando,
+            None => Estado::Parada,
+        }
+    }
+}
+
+/// Os ambientes descritos e os programas deles, sempre com dados próprios.
+pub trait Ambientes: Send + Sync {
+    fn listar(&self) -> Vec<Result<Ambiente, ProjetoComDefeito>>;
+
+    /// Inicia o que estiver parado: a escuta primeiro, depois os serviços. Uma falha no meio
+    /// encerra o que esta chamada iniciou. Trocar de lugar exige parar antes.
+    fn iniciar(
+        &self,
+        ambiente: &Ambiente,
+        projetos: &[Projeto],
+        lugar: Lugar,
+        progresso: &mut dyn FnMut(&str),
+    ) -> Result<(), String>;
+
+    /// Encerra tudo. A gravação e os dados ficam.
+    fn parar(&self, ambiente: &Ambiente, progresso: &mut dyn FnMut(&str)) -> Result<(), String>;
+
+    fn ver(&self, ambiente: &Ambiente) -> RegistroDoAmbiente;
+
+    /// Vale a partir da próxima requisição.
+    fn provocar(&self, ambiente: &Identificador, falha: Option<Falha>) -> Result<(), String>;
+
+    /// Faz uma requisição por uma das ligações, como se fosse o programa. Ela passa pela
+    /// escuta como as outras, com a marca devolvida: a resposta se vê no tráfego.
+    fn enviar(&self, ambiente: &Ambiente, requisicao: &Requisicao) -> Result<u64, String>;
+
+    /// Encerra tudo e apaga o ambiente: containers, dados e gravação. Não existir não é erro.
+    fn apagar(&self, ambiente: &Ambiente) -> Result<(), String>;
+
+    /// Apaga o tráfego gravado. Os dados dos programas ficam.
+    fn apagar_trafego(&self, ambiente: &Identificador) -> Result<(), String>;
+
+    /// Entrega o tráfego gravado: com `seguir`, até ser descartado; sem, só o que já
+    /// existe, antes de retornar.
+    fn acompanhar_trafego(
+        &self,
+        ambiente: &Identificador,
+        seguir: bool,
+        ao_receber: Box<dyn Fn(Troca) + Send + Sync>,
+    ) -> Result<Acompanhamento, String>;
+
+    /// O mesmo, para o log de um serviço ou da escuta.
+    fn acompanhar_log(
+        &self,
+        ambiente: &Identificador,
+        programa: &Identificador,
+        seguir: bool,
+        ao_receber: Box<dyn Fn(LinhaBruta) + Send + Sync>,
+    ) -> Result<Acompanhamento, String>;
+}
+
+/// Os cenários de teste descritos.
+pub trait RepositorioDeCenarios: Send + Sync {
+    fn listar(&self) -> Vec<Result<Cenario, ProjetoComDefeito>>;
+
+    /// Grava um cenário novo e diz onde. Nunca por cima de outro.
+    fn criar(&self, cenario: &Cenario) -> Result<PathBuf, String>;
+}
+
 /// Os adaptadores que a aplicação usa, escolhidos na raiz de composição.
 #[derive(Clone)]
 pub struct Portas {
@@ -291,9 +450,12 @@ pub struct Portas {
     pub janelas: Arc<dyn Janelas>,
     pub repositorios: Arc<dyn Repositorios>,
     pub arquivos: Arc<dyn ArquivosDoProjeto>,
+    pub atualizador: Arc<dyn Atualizador>,
+    pub ambientes: Arc<dyn Ambientes>,
+    pub cenarios: Arc<dyn RepositorioDeCenarios>,
 }
 
-/// Um `projeto.toml` que não pôde ser lido, e por quê.
+/// Um `projeto.toml`, ou a descrição de um ambiente ou cenário, que não pôde ser lido, e por quê.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjetoComDefeito {
     pub caminho: PathBuf,

@@ -4,13 +4,15 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use ppgs_dominio::{
-    AreaDeTrabalho, Consulta, Conteudo, Identificador, Instancia, OperacaoGit, PedidoDeSandbox, Projeto, RefInstancia,
-    Repositorio, Sandbox,
+    Ambiente, AreaDeTrabalho, Cenario, Consulta, Conteudo, Falha, Identificador, Instancia, Lugar, OperacaoGit,
+    PedidoDeSandbox, Projeto, RefInstancia, Repositorio, Requisicao, Sandbox, Troca,
 };
 
+use crate::cenarios::{Andamento, Relatorio};
 use crate::logs::FonteDeLog;
 use crate::portas::{
-    ErroDeArquivo, ErroDoMotor, LinhaBruta, ProjetoComDefeito, RegistroLocal, SandboxObservado, Senha,
+    Avanco, ErroDeArquivo, ErroDoMotor, LinhaBruta, ProjetoComDefeito, RegistroDoAmbiente, RegistroLocal,
+    SandboxObservado, Senha,
 };
 use crate::servicos_arquivos::Achados;
 use crate::servicos_locais::ArquivosMudados;
@@ -113,6 +115,47 @@ pub enum Efeito {
         numero: u64,
         consulta: Consulta,
     },
+    /// Ver se o código do gerenciador mudou desde a versão aberta.
+    ProcurarAtualizacao,
+    InstalarAtualizacao {
+        /// Qual tentativa é esta: é por ele que se desiste dela.
+        numero: u64,
+    },
+    DesistirDaAtualizacao {
+        numero: u64,
+    },
+    /// Vigiar estes ambientes, e só eles.
+    VigiarAmbientes(Vec<Ambiente>),
+    IniciarAmbiente {
+        tarefa: IdTarefa,
+        lugar: Lugar,
+        ambiente: Box<Ambiente>,
+        projetos: Vec<Projeto>,
+    },
+    PararAmbiente {
+        tarefa: IdTarefa,
+        ambiente: Box<Ambiente>,
+    },
+    SeguirTrafego(Identificador),
+    ApagarTrafego(Identificador),
+    Provocar {
+        ambiente: Identificador,
+        falha: Option<Falha>,
+    },
+    EnviarRequisicao {
+        tarefa: IdTarefa,
+        ambiente: Box<Ambiente>,
+        requisicao: Requisicao,
+    },
+    /// Roda os cenários, um de cada vez.
+    ExecutarCenarios {
+        tarefa: IdTarefa,
+        cenarios: Vec<Cenario>,
+        projetos: Vec<Projeto>,
+        ambientes: Vec<Ambiente>,
+    },
+    InterromperCenarios(IdTarefa),
+    CriarCenario(Box<Cenario>),
 }
 
 /// Um arquivo cuja diferença se quer ver, e de que lado da fila.
@@ -125,7 +168,12 @@ pub struct ArquivoVisto {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Evento {
     MotorVerificado(Result<String, ErroDoMotor>),
-    ProjetosCarregados(Vec<Result<Projeto, ProjetoComDefeito>>),
+    /// Os projetos, os ambientes e os cenários descritos, e o que não pôde ser lido.
+    ProjetosCarregados {
+        projetos: Vec<Result<Projeto, ProjetoComDefeito>>,
+        ambientes: Vec<Result<Ambiente, ProjetoComDefeito>>,
+        cenarios: Vec<Result<Cenario, ProjetoComDefeito>>,
+    },
     /// O sandbox pedido ganhou identidade e começou a ser criado.
     SandboxReservado {
         tarefa: IdTarefa,
@@ -202,4 +250,33 @@ pub enum Evento {
         numero: u64,
         achados: Result<Achados, String>,
     },
+    /// A versão nova, se houver, ou por que esta cópia não se atualiza.
+    AtualizacaoProcurada(Result<Option<String>, String>),
+    AtualizacaoAvancou {
+        numero: u64,
+        avanco: Avanco,
+    },
+    AtualizacaoConcluida {
+        numero: u64,
+        resultado: Result<(), String>,
+    },
+    AmbienteVisto {
+        ambiente: Identificador,
+        registro: RegistroDoAmbiente,
+    },
+    TrocaVista {
+        ambiente: Identificador,
+        troca: Box<Troca>,
+    },
+    /// A requisição avulsa saiu; a marca a identifica no tráfego.
+    RequisicaoEnviada {
+        ambiente: Identificador,
+        marca: u64,
+    },
+    CenarioAndou(Andamento),
+    CenarioTerminou(Box<Relatorio>),
+    /// Onde o cenário novo foi gravado.
+    CenarioCriado(Result<PathBuf, String>),
+    /// Algo pequeno, sem tarefa, que não deu certo.
+    Falhou(String),
 }

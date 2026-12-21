@@ -3,10 +3,12 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use ppgs_dominio::{AreaDeTrabalho, Consulta, OndeAbrir, OperacaoGit, Rede};
+use ppgs_dominio::{Acao, AreaDeTrabalho, Consulta, OndeAbrir, OperacaoGit, Palco, Passo, Rede};
 
 use super::*;
-use crate::falsos::{ArquivosFalsos, GitFalso, MaquinaFalsa, area, projeto};
+use crate::falsos::{
+    AmbientesFalsos, ArquivosFalsos, AtualizadorFalso, CenariosFalsos, GitFalso, MaquinaFalsa, area, projeto,
+};
 use crate::motor_falso::{Falha, MotorFalso};
 use crate::portas::{Portas, ProcessosLocais, RepositorioDeProjetos};
 use crate::{ErroDoMotor, Executor};
@@ -15,6 +17,18 @@ struct UmProjeto;
 impl RepositorioDeProjetos for UmProjeto {
     fn listar(&self) -> Vec<Result<Projeto, ProjetoComDefeito>> {
         vec![Ok(projeto())]
+    }
+}
+
+/// Um cenário de um passo, que espera um texto no log por muito tempo.
+fn cenario(nome: &str, texto: &str) -> Cenario {
+    let acao = Acao::EsperarLog { texto: texto.into(), em: None };
+    Cenario {
+        id: Identificador::novo(nome).unwrap(),
+        nome: nome.into(),
+        palco: Palco::Sandbox { projeto: projeto().id, instancias: 1, rede: Rede::Isolada },
+        manter: false,
+        passos: vec![Passo { nome: "espera".into(), acao, limite: Duration::from_secs(60) }],
     }
 }
 
@@ -27,6 +41,7 @@ struct Bancada {
     maquina: MaquinaFalsa,
     git: GitFalso,
     arquivos: ArquivosFalsos,
+    atualizador: AtualizadorFalso,
 }
 
 impl Bancada {
@@ -37,6 +52,7 @@ impl Bancada {
     fn com(motor: MotorFalso, maquina: MaquinaFalsa) -> Self {
         let git = GitFalso::novo();
         let arquivos = ArquivosFalsos::com(&[("a.py", "um\n"), ("b.py", "dois\n")]);
+        let atualizador = AtualizadorFalso::default();
         let portas = Portas {
             motor: Arc::new(motor.clone()),
             projetos: Arc::new(UmProjeto),
@@ -44,11 +60,14 @@ impl Bancada {
             janelas: Arc::new(maquina.clone()),
             repositorios: Arc::new(git.clone()),
             arquivos: Arc::new(arquivos.clone()),
+            atualizador: Arc::new(atualizador.clone()),
+            ambientes: Arc::new(AmbientesFalsos::default()),
+            cenarios: Arc::new(CenariosFalsos::com(vec![cenario("passa", "no ar"), cenario("espera", "nunca vem")])),
         };
         let (executor, eventos) = Executor::novo(portas, || {});
         let sessao = Sessao::default();
         sessao.iniciar().into_iter().for_each(|e| executor.executar(e));
-        let mut bancada = Self { sessao, executor, eventos, motor, maquina, git, arquivos };
+        let mut bancada = Self { sessao, executor, eventos, motor, maquina, git, arquivos, atualizador };
         bancada.ate("motor e projetos", |s| *s.motor() != SituacaoDoMotor::Verificando && !s.projetos().is_empty());
         bancada
     }
@@ -349,7 +368,11 @@ fn o_que_o_usuario_fechou_nao_reabre_mas_o_que_caiu_tenta_de_novo() {
 #[test]
 fn reinicios_demais_suspendem_o_automatico_ate_o_usuario_reiniciar() {
     let mut sessao = Sessao::default();
-    sessao.aplicar(Evento::ProjetosCarregados(vec![Ok(projeto())]));
+    sessao.aplicar(Evento::ProjetosCarregados {
+        projetos: vec![Ok(projeto())],
+        ambientes: Vec::new(),
+        cenarios: Vec::new(),
+    });
     sessao.abrir_projeto(&projeto().id);
     let rodando = || Evento::LocalVisto {
         projeto: projeto().id,
@@ -576,4 +599,101 @@ fn so_a_resposta_da_ultima_busca_aparece() {
     let achados = b.sessao.editor_ativo().unwrap().busca.as_ref().unwrap().achados.clone().unwrap().unwrap();
     assert_eq!(achados.arquivos.len(), 1);
     assert_eq!(achados.arquivos[0].0, Path::new("b.py"));
+}
+
+impl Bancada {
+    /// O código muda, e a sessão fica sabendo.
+    fn com_versao_nova(&mut self, versao: &str) {
+        self.atualizador.publicar(versao);
+        let efeitos = self.sessao.procurar_atualizacao();
+        self.realizar(efeitos);
+        let nova = Atualizacao::Disponivel(versao.into());
+        self.ate("a versão nova", |s| *s.atualizacao() == nova);
+    }
+
+    fn instalar(&mut self) {
+        let efeitos = self.sessao.instalar_atualizacao();
+        self.realizar(efeitos);
+    }
+}
+
+#[test]
+fn a_atualizacao_e_instalada_e_so_entao_o_gerenciador_pode_reabrir() {
+    let mut b = Bancada::nova();
+    assert!(b.sessao.motivo_desabilitado(IdComando::AtualizarGerenciador).is_some(), "em dia, não há o que fazer");
+    b.com_versao_nova("v2");
+    assert!(b.sessao.motivo_desabilitado(IdComando::AtualizarGerenciador).is_none());
+    b.atualizador.segurar(true);
+    b.instalar();
+    b.ate("o avanço", |s| matches!(s.atualizacao(), Atualizacao::EmAndamento { avanco, .. } if avanco.fracao > 0.0));
+    assert!(!b.sessao.pode_reabrir());
+    assert!(b.sessao.procurar_atualizacao().is_empty(), "no meio de uma, não se procura outra");
+    b.atualizador.segurar(false);
+    b.ate("a instalação", |s| s.pode_reabrir());
+}
+
+#[test]
+fn quem_desiste_da_atualizacao_continua_podendo_fazer_outra() {
+    let mut b = Bancada::nova();
+    b.com_versao_nova("v2");
+    b.atualizador.segurar(true);
+    b.instalar();
+    let efeitos = b.sessao.desistir_da_atualizacao();
+    b.realizar(efeitos);
+    assert_eq!(*b.sessao.atualizacao(), Atualizacao::Disponivel("v2".into()));
+    b.atualizador.segurar(false);
+    b.instalar();
+    b.ate("a segunda", |s| s.pode_reabrir());
+    assert_eq!(b.atualizador.instaladas(), 1, "a primeira não chegou ao fim");
+}
+
+#[test]
+fn uma_atualizacao_que_falhou_guarda_o_erro_ate_o_codigo_mudar() {
+    let mut b = Bancada::nova();
+    b.com_versao_nova("v2");
+    b.atualizador.falhar(Some("error: falta um ;"));
+    b.instalar();
+    b.ate("a falha", |s| matches!(s.atualizacao(), Atualizacao::Falhou { .. }));
+    b.sessao.aplicar(Evento::AtualizacaoProcurada(Ok(Some("v2".into()))));
+    assert!(matches!(b.sessao.atualizacao(), Atualizacao::Falhou { erro, .. } if erro.contains("falta um ;")));
+    b.atualizador.falhar(None);
+    b.com_versao_nova("v3");
+    b.instalar();
+    b.ate("a instalação", |s| s.pode_reabrir());
+}
+
+#[test]
+fn nada_se_perde_ao_reabrir() {
+    let mut b = Bancada::editando("a.py");
+    b.com_versao_nova("v2");
+    b.sessao.escrever(Path::new("a.py"), "outra coisa".into());
+    assert!(b.sessao.instalar_atualizacao().is_empty(), "com algo por salvar, nem começa");
+    assert!(b.sessao.motivo_para_nao_reabrir().is_some_and(|m| m.contains("a.py")));
+    b.sessao.escrever(Path::new("a.py"), "um\n".into());
+    b.instalar();
+    // Um arquivo do projeto muda no meio: o reinício dele termina antes.
+    let tarefa = b.sessao.nova_tarefa("Reiniciando App".into(), String::new(), None);
+    b.ate("a instalação", |s| *s.atualizacao() == Atualizacao::Instalada);
+    assert!(!b.sessao.pode_reabrir());
+    b.sessao.aplicar(Evento::TarefaConcluida { tarefa, resultado: Ok(()) });
+    assert!(b.sessao.pode_reabrir());
+}
+
+#[test]
+fn os_cenarios_rodam_um_de_cada_vez_e_interromper_nao_conta_como_falha() {
+    let mut b = Bancada::com_sandbox(1);
+    assert!(b.sessao.motivo_desabilitado(IdComando::InterromperCenarios).is_some());
+    let passa = Identificador::novo("passa").unwrap();
+    b.comando(IdComando::ExecutarCenarios);
+    assert!(b.sessao.motivo_desabilitado(IdComando::ExecutarCenarios).unwrap().contains("Espere os testes"));
+    // A ordem da lista: "passa" primeiro; o outro esperaria um minuto.
+    b.ate("o primeiro terminar", |s| s.relatorio(&passa).is_some());
+    assert!(b.sessao.relatorio(&passa).unwrap().passou());
+    b.sessao.tomar_avisos();
+    b.comando(IdComando::InterromperCenarios);
+    assert!(b.sessao.motivo_desabilitado(IdComando::InterromperCenarios).unwrap().contains("Já está parando"));
+    b.ate("os testes pararem", |s| s.testando().is_none());
+    let avisos = b.sessao.tomar_avisos();
+    assert!(avisos.iter().all(|a| a.tom != Tom::Erro), "{avisos:?}");
+    assert!(avisos.iter().any(|a| a.texto == "Testes interrompidos"), "{avisos:?}");
 }

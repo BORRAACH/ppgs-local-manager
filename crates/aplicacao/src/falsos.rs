@@ -8,16 +8,19 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use ppgs_dominio::{
-    AreaDeTrabalho, ArquivoAlterado, Branch, Commit, Conteudo, Guardado, Identificador, Mudanca, OperacaoGit, Projeto,
-    Repositorio,
+    Acao, Ambiente, AreaDeTrabalho, ArquivoAlterado, Branch, Cenario, Commit, Conteudo, Contrato, Destino, Espera,
+    Esquema, Estado, Falha, Guardado, Identificador, Ligacao, Lugar, Mensagem, Mudanca, OperacaoGit, Palco, Passo,
+    Projeto, Repositorio, Requisicao, Resposta, Servico, Troca, mascarar,
 };
 #[cfg(test)]
 use ppgs_dominio::{Execucao, ExecucaoLocal, Imagem, Limites, Observacao};
+use serde_json::json;
 
 use crate::logs::Fluxo;
 use crate::portas::{
-    Acompanhamento, ArquivosDoProjeto, ErroDeArquivo, ErroDoGit, Janela, Janelas, LinhaBruta, Preferencias,
-    ProcessoVisto, ProcessosLocais, RegistroLocal, RepositorioDePreferencias, Repositorios, Senha, Varredura,
+    Acompanhamento, Ambientes, ArquivosDoProjeto, Atualizador, Avanco, ErroDeArquivo, ErroDoGit, Janela, Janelas,
+    LinhaBruta, Preferencias, ProcessoVisto, ProcessosLocais, ProjetoComDefeito, RegistroDoAmbiente, RegistroLocal,
+    RepositorioDeCenarios, RepositorioDePreferencias, Repositorios, Senha, Varredura,
 };
 
 fn trancar<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -443,6 +446,61 @@ impl ArquivosDoProjeto for ArquivosFalsos {
     }
 }
 
+#[derive(Default)]
+struct Oficina {
+    nova: Option<String>,
+    falha: Option<String>,
+    segura: bool,
+    instaladas: usize,
+}
+
+/// Uma atualização de mentira. Sem nada dito, o gerenciador está em dia.
+#[derive(Clone, Default)]
+pub struct AtualizadorFalso(Arc<Mutex<Oficina>>);
+
+impl AtualizadorFalso {
+    /// O código muda.
+    pub fn publicar(&self, versao: &str) {
+        trancar(&self.0).nova = Some(versao.to_owned());
+    }
+
+    /// As próximas instalações terminam com este erro, ou bem.
+    pub fn falhar(&self, erro: Option<&str>) {
+        trancar(&self.0).falha = erro.map(str::to_owned);
+    }
+
+    /// Uma instalação para no meio até ser solta.
+    pub fn segurar(&self, segura: bool) {
+        trancar(&self.0).segura = segura;
+    }
+
+    pub fn instaladas(&self) -> usize {
+        trancar(&self.0).instaladas
+    }
+}
+
+impl Atualizador for AtualizadorFalso {
+    fn procurar(&self) -> Result<Option<String>, String> {
+        Ok(trancar(&self.0).nova.clone())
+    }
+
+    fn instalar(&self, avanco: &mut dyn FnMut(Avanco), desistiu: &dyn Fn() -> bool) -> Result<(), String> {
+        avanco(Avanco { fracao: 0.4, etapa: "Compilando ppgs-ui".into() });
+        while trancar(&self.0).segura && !desistiu() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        if desistiu() {
+            return Err("cancelada".into());
+        }
+        let mut oficina = trancar(&self.0);
+        if let Some(erro) = &oficina.falha {
+            return Err(erro.clone());
+        }
+        oficina.instaladas += 1;
+        Ok(())
+    }
+}
+
 const SALAO_PY: &str = r#""""O salão: mesas e comandas."""
 from PySide6.QtCore import QObject, Signal, Slot
 
@@ -488,6 +546,311 @@ Item {
 }
 "##;
 
+#[expect(clippy::expect_used, reason = "nomes fixos, sempre válidos")]
+fn id(texto: &str) -> Identificador {
+    Identificador::novo(texto).expect("identificador fixo")
+}
+
+/// Uma troca entre o site e o receptor, para testes e demonstração.
+pub fn troca(numero: u64, metodo: &str, caminho: &str, pedido: &str, codigo: u16, resposta: &str) -> Troca {
+    let mensagem = |corpo: &str| Mensagem {
+        cabecalhos: vec![("Content-Type".into(), "application/json".into())],
+        corpo: corpo.into(),
+        cortado: false,
+    };
+    Troca {
+        numero,
+        duracao_ms: 3,
+        de: id("ppgs-site"),
+        para: id("receptor"),
+        metodo: metodo.into(),
+        caminho: caminho.into(),
+        pedido: mensagem(pedido),
+        resposta: Ok(Resposta { codigo, mensagem: mensagem(resposta) }),
+        falha: None,
+        avulsa: None,
+    }
+}
+
+type OuvinteDeTrafego = Arc<dyn Fn(Troca) + Send + Sync>;
+
+#[derive(Default)]
+struct Bastidores {
+    ambientes: Vec<Ambiente>,
+    registro: RegistroDoAmbiente,
+    trocas: Vec<Troca>,
+    ouvintes: Vec<OuvinteDeTrafego>,
+    recusa: Option<String>,
+    apagados: Vec<Identificador>,
+}
+
+/// Ambientes de mentira: um estado só, para o único que houver.
+#[derive(Clone, Default)]
+pub struct AmbientesFalsos(Arc<Mutex<Bastidores>>);
+
+impl AmbientesFalsos {
+    /// Um ambiente com estes projetos, em que o primeiro fala com um receptor.
+    pub fn com(projetos: &[&str]) -> Self {
+        let mut servicos: Vec<_> = projetos.iter().map(|p| Servico::novo(id(p))).collect();
+        let receptor = id("receptor");
+        let destino = Destino::Servico { nome: receptor.clone(), porta: 8791 };
+        let ligacao = |de: &Servico| Ligacao {
+            de: de.nome.clone(),
+            para: receptor.clone(),
+            porta: 8787,
+            destino,
+            pronto: Some("/api/loja".into()),
+        };
+        let ligacoes = servicos.first().map(ligacao).into_iter().collect();
+        servicos.extend(projetos.last().map(|p| Servico { nome: receptor, ..Servico::novo(id(p)) }));
+        let contrato = Contrato {
+            metodo: "POST".into(),
+            caminho: "/api/pedidos".into(),
+            pedido: Esquema::ler(&json!({ "type": "object", "required": ["cliente", "itens"] })).ok(),
+            respostas: BTreeMap::from([(201, Esquema::default())]),
+        };
+        let ambiente = Ambiente {
+            id: id("pedidos-do-site"),
+            nome: "Pedidos do site".into(),
+            descricao: "O site envia, o receptor guarda e o PPGS System mostra ao atendente".into(),
+            servicos,
+            ligacoes,
+            contratos: vec![contrato],
+        };
+        let falso = Self::default();
+        trancar(&falso.0).ambientes.push(ambiente);
+        falso
+    }
+
+    pub fn demonstracao() -> Self {
+        let falso = Self::com(&["ppgs-site", "ppgs-system"]);
+        let agora = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_micros();
+        let agora = u64::try_from(agora).unwrap_or_default().saturating_sub(120_000_000);
+        for exemplo in Self::exemplo(agora) {
+            falso.passar(exemplo);
+        }
+        falso
+    }
+
+    /// Um pedido que precisou ser repetido, uma reserva e dois envios recusados.
+    pub fn exemplo(inicio: u64) -> Vec<Troca> {
+        let pedido = r#"{"versao":2,"chave":"0f3c","cliente":{"nome":"Ana","telefone":"11 90000-0000"},"tipo":"retirada","pagamento":"pix","itens":[{"codigo":"pizza/calabresa","opcao":"grande","qtd":1}],"totalVisto":5200}"#;
+        let reserva = r#"{"versao":2,"chave":"9b1e","cliente":{"nome":"Bruno","telefone":"11 90000-0001"},"dia":"2026-05-02","hora":"20:00","pessoas":6}"#;
+        let em = |segundos: u64| inicio + segundos * 1_000_000;
+        let perdida = troca(em(7), "POST", "/api/pedidos", pedido, 201, r#"{"codigo":"K7M2P","total":5200}"#);
+        vec![
+            troca(em(0), "GET", "/api/loja", "", 200, r#"{"versao":2,"recebendoPedidos":true}"#),
+            troca(em(6), "OPTIONS", "/api/pedidos", "", 204, ""),
+            Troca { falha: Some(Falha::RespostaPerdida), ..perdida },
+            troca(em(15), "POST", "/api/pedidos", pedido, 200, r#"{"codigo":"K7M2P","total":5200}"#),
+            troca(em(21), "POST", "/api/pedidos", "{}", 400, r#"{"erro":"contrato","motivo":"falta o cliente"}"#),
+            troca(em(25), "POST", "/api/reservas", reserva, 201, r#"{"codigo":"R4WQT"}"#),
+            troca(em(31), "POST", "/api/pedidos", pedido, 409, r#"{"erro":"total_mudou","total":5500}"#),
+        ]
+    }
+
+    /// Algo passa pela escuta.
+    pub fn passar(&self, troca: Troca) {
+        let ouvintes = {
+            let mut palco = trancar(&self.0);
+            palco.trocas.push(troca.clone());
+            palco.ouvintes.clone()
+        };
+        ouvintes.iter().for_each(|ouvinte| ouvinte(troca.clone()));
+    }
+
+    /// Faz o próximo início falhar.
+    pub fn falhar(&self, motivo: &str) {
+        trancar(&self.0).recusa = Some(motivo.to_owned());
+    }
+
+    /// Um programa termina sozinho.
+    pub fn encerrar(&self, programa: &str, codigo: i32) {
+        for (nome, visto) in &mut trancar(&self.0).registro.programas {
+            if nome.como_str() == programa {
+                *visto = Estado::Falhou { codigo };
+            }
+        }
+    }
+
+    pub fn falha(&self) -> Option<Falha> {
+        trancar(&self.0).registro.falha
+    }
+
+    /// Os ambientes apagados, na ordem.
+    pub fn apagados(&self) -> Vec<Identificador> {
+        trancar(&self.0).apagados.clone()
+    }
+
+    pub fn gravadas(&self) -> usize {
+        trancar(&self.0).trocas.len()
+    }
+
+    fn mudar_todos(&self, ambiente: &Ambiente, visto: Estado) {
+        let nomes = std::iter::once(id(Ambiente::ESCUTA)).chain(ambiente.servicos.iter().map(|s| s.nome.clone()));
+        trancar(&self.0).registro.programas = nomes.map(|nome| (nome, visto)).collect();
+    }
+}
+
+impl Ambientes for AmbientesFalsos {
+    fn listar(&self) -> Vec<Result<Ambiente, ProjetoComDefeito>> {
+        trancar(&self.0).ambientes.iter().cloned().map(Ok).collect()
+    }
+
+    fn iniciar(
+        &self,
+        ambiente: &Ambiente,
+        _: &[Projeto],
+        lugar: Lugar,
+        progresso: &mut dyn FnMut(&str),
+    ) -> Result<(), String> {
+        progresso("Iniciando a escuta…");
+        if let Some(motivo) = trancar(&self.0).recusa.take() {
+            return Err(motivo);
+        }
+        trancar(&self.0).registro.lugar = lugar;
+        self.mudar_todos(ambiente, Estado::Executando);
+        Ok(())
+    }
+
+    fn parar(&self, ambiente: &Ambiente, _: &mut dyn FnMut(&str)) -> Result<(), String> {
+        self.mudar_todos(ambiente, Estado::Parada);
+        Ok(())
+    }
+
+    fn ver(&self, _: &Ambiente) -> RegistroDoAmbiente {
+        trancar(&self.0).registro.clone()
+    }
+
+    fn provocar(&self, _: &Identificador, falha: Option<Falha>) -> Result<(), String> {
+        trancar(&self.0).registro.falha = falha;
+        Ok(())
+    }
+
+    /// Responde com um código novo a um envio, e com nada ao resto.
+    fn enviar(&self, ambiente: &Ambiente, requisicao: &Requisicao) -> Result<u64, String> {
+        let ligacao = ambiente.ligacao(&requisicao.de, requisicao.para.as_ref())?;
+        let (marca, falha) = {
+            let palco = trancar(&self.0);
+            (palco.trocas.iter().map(|t| t.numero).max().unwrap_or_default() + 1, palco.registro.falha)
+        };
+        let (codigo, resposta) = match requisicao.metodo.as_str() {
+            "POST" => (201, r#"{"codigo":"AB2CD"}"#),
+            _ => (200, "{}"),
+        };
+        let Requisicao { metodo, caminho, corpo, cabecalhos, .. } = requisicao;
+        let mut troca = troca(marca, metodo, caminho, corpo, codigo, resposta);
+        troca.pedido.cabecalhos = mascarar(cabecalhos);
+        (troca.de, troca.para) = (ligacao.de.clone(), ligacao.para.clone());
+        (troca.avulsa, troca.falha) = (Some(marca), falha);
+        self.passar(troca);
+        Ok(marca)
+    }
+
+    fn apagar(&self, ambiente: &Ambiente) -> Result<(), String> {
+        self.mudar_todos(ambiente, Estado::Parada);
+        let mut palco = trancar(&self.0);
+        palco.trocas.clear();
+        palco.registro.falha = None;
+        palco.apagados.push(ambiente.id.clone());
+        Ok(())
+    }
+
+    fn apagar_trafego(&self, _: &Identificador) -> Result<(), String> {
+        trancar(&self.0).trocas.clear();
+        Ok(())
+    }
+
+    fn acompanhar_trafego(
+        &self,
+        _: &Identificador,
+        seguir: bool,
+        ao_receber: Box<dyn Fn(Troca) + Send + Sync>,
+    ) -> Result<Acompanhamento, String> {
+        let ouvinte: OuvinteDeTrafego = ao_receber.into();
+        let antigas = {
+            let mut palco = trancar(&self.0);
+            if seguir {
+                palco.ouvintes.push(Arc::clone(&ouvinte));
+            }
+            palco.trocas.clone()
+        };
+        antigas.into_iter().for_each(|troca| ouvinte(troca));
+        let palco = Arc::clone(&self.0);
+        Ok(Acompanhamento::novo(move || trancar(&palco).ouvintes.retain(|o| !Arc::ptr_eq(o, &ouvinte))))
+    }
+
+    fn acompanhar_log(
+        &self,
+        _: &Identificador,
+        programa: &Identificador,
+        _: bool,
+        ao_receber: Box<dyn Fn(LinhaBruta) + Send + Sync>,
+    ) -> Result<Acompanhamento, String> {
+        let texto = format!("[simulação] {programa} no ar");
+        ao_receber(LinhaBruta { quando: None, fluxo: Fluxo::Saida, texto });
+        Ok(Acompanhamento::novo(|| ()))
+    }
+}
+
+/// Cenários na memória.
+#[derive(Clone, Default)]
+pub struct CenariosFalsos(Arc<Mutex<Vec<Cenario>>>);
+
+impl CenariosFalsos {
+    pub fn com(cenarios: Vec<Cenario>) -> Self {
+        Self(Arc::new(Mutex::new(cenarios)))
+    }
+
+    /// Um que passa e um que espera algo que nunca vem.
+    pub fn demonstracao() -> Self {
+        let passo = |nome: &str, acao| Passo { nome: nome.into(), acao, limite: Duration::from_secs(1) };
+        let requisicao = Requisicao {
+            de: id("ppgs-site"),
+            para: None,
+            metodo: "POST".into(),
+            caminho: "/api/pedidos".into(),
+            cabecalhos: Vec::new(),
+            corpo: r#"{"cliente":{"nome":"Ana"},"itens":[]}"#.into(),
+        };
+        let enviar = |codigo| {
+            let espera = Espera { codigo: Some(codigo), ..Espera::default() };
+            passo("O site envia o pedido", Acao::Requisitar { requisicao: requisicao.clone(), espera })
+        };
+        let esperar = passo(
+            "O site consulta o cardápio",
+            Acao::EsperarRequisicao {
+                de: Some(id("ppgs-site")),
+                metodo: "GET".into(),
+                caminho: "/api/loja".into(),
+                espera: Espera::default(),
+            },
+        );
+        let cenario = |nome: &str, passos| Cenario {
+            id: Identificador::de_titulo(nome).unwrap_or_else(|| id("cenario")),
+            nome: nome.into(),
+            palco: Palco::Ambiente(id("pedidos-do-site")),
+            manter: false,
+            passos,
+        };
+        Self::com(vec![
+            cenario("O receptor aceita o pedido", vec![enviar(201)]),
+            cenario("O site busca o cardápio", vec![enviar(201), esperar]),
+        ])
+    }
+}
+
+impl RepositorioDeCenarios for CenariosFalsos {
+    fn listar(&self) -> Vec<Result<Cenario, ProjetoComDefeito>> {
+        trancar(&self.0).iter().cloned().map(Ok).collect()
+    }
+
+    fn criar(&self, cenario: &Cenario) -> Result<PathBuf, String> {
+        trancar(&self.0).push(cenario.clone());
+        Ok(format!("{}.toml", cenario.id).into())
+    }
+}
+
 /// Um projeto qualquer, para os testes desta camada.
 #[cfg(test)]
 pub fn projeto() -> Projeto {
@@ -508,6 +871,7 @@ pub fn projeto() -> Projeto {
         local: Some(ExecucaoLocal {
             comando: vec!["app".into()],
             ambiente: BTreeMap::new(),
+            porta: None,
             observar: Observacao::default(),
         }),
         antes_do_commit: None,

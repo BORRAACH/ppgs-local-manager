@@ -17,6 +17,7 @@ pub enum Grupo {
     Local,
     Git,
     Arquivo,
+    Ambiente,
     Teste,
     Visao,
     Aplicativo,
@@ -31,6 +32,7 @@ impl Grupo {
             Self::Local => "Na máquina",
             Self::Git => "Git",
             Self::Arquivo => "Editor",
+            Self::Ambiente => "Ambiente",
             Self::Teste => "Testes",
             Self::Visao => "Exibir",
             Self::Aplicativo => "Aplicativo",
@@ -119,7 +121,7 @@ comandos! {
     IniciarTodas: "sandbox.iniciar_todas", "Iniciar todas", "play", Sandbox, None, Pronto, Some("iniciar");
     PararTodas: "sandbox.parar_todas", "Parar todas", "square", Sandbox, None, Pronto, Some("parar");
     RemoverSandbox: "sandbox.remover", "Remover sandbox…", "trash-2", Sandbox, None, Pronto, Some("remover");
-    FecharAba: "sandbox.fechar_aba", "Fechar aba", "x", Visao, Atalho::ctrl("W"), Pronto, None;
+    FecharAba: "sandbox.fechar_aba", "Fechar aba", "x", Visao, Atalho::ctrl_shift("W"), Pronto, None;
 
     IniciarInstancia: "instancia.iniciar", "Iniciar instância", "play", Instancia, None, Pronto, Some("iniciar");
     PararInstancia: "instancia.parar", "Parar instância", "square", Instancia, None, Pronto, Some("parar");
@@ -135,6 +137,7 @@ comandos! {
     PararLocal: "local.parar", "Parar projeto", "square", Local, None, Pronto, Some("local parar");
     ReiniciarLocal: "local.reiniciar", "Reiniciar projeto", "rotate-cw", Local, None, Pronto, Some("local reiniciar");
     AlternarReinicio: "local.reinicio_automatico", "Reinício automático", "refresh-cw", Local, None, Pronto, Some("local vigiar");
+    AbrirNoNavegador: "local.abrir_no_navegador", "Abrir no navegador", "globe", Local, None, Pronto, Some("local abrir");
 
     FazerCommit: "git.commit", "Fazer commit", "git-commit-horizontal", Git, Atalho::ctrl("Enter"), Pronto, Some("git commit");
     PrepararTudo: "git.preparar_tudo", "Pôr tudo na fila", "list-plus", Git, None, Pronto, Some("git preparar");
@@ -152,22 +155,31 @@ comandos! {
     SalvarArquivo: "arquivo.salvar", "Salvar arquivo", "save", Arquivo, Atalho::ctrl("S"), Pronto, Some("arquivo salvar");
     BuscarNoProjeto: "arquivo.buscar", "Buscar no projeto", "folder-search", Arquivo, Atalho::ctrl_shift("F"), Pronto, Some("arquivo buscar");
 
-    NovoCenario: "teste.novo", "Novo cenário", "flask-conical", Teste, None, Planejado, None;
-    ExecutarCenarios: "teste.executar", "Executar cenários", "list-checks", Teste, None, Planejado, None;
+    IniciarAmbiente: "ambiente.iniciar", "Iniciar ambiente", "play", Ambiente, None, Pronto, Some("ambiente iniciar");
+    PararAmbiente: "ambiente.parar", "Parar ambiente", "square", Ambiente, None, Pronto, Some("ambiente parar");
+    AbrirAmbiente: "ambiente.abrir", "Abrir o site no navegador", "globe", Ambiente, None, Pronto, Some("ambiente abrir");
+    EnviarRequisicao: "ambiente.enviar", "Enviar requisição…", "upload", Ambiente, None, Pronto, Some("ambiente enviar");
+    ApagarTrafego: "ambiente.apagar_trafego", "Apagar o tráfego gravado…", "eraser", Ambiente, None, Pronto, Some("ambiente apagar");
+
+    ExecutarCenarios: "teste.executar", "Executar cenários", "list-checks", Teste, Atalho::ctrl("T"), Pronto, Some("testar");
+    InterromperCenarios: "teste.interromper", "Interromper os testes", "circle-stop", Teste, None, Pronto, None;
 
     IrInicio: "visao.inicio", "Ir para o início", "house", Visao, Atalho::ctrl("H"), Pronto, None;
     VerInstancias: "visao.instancias", "Ver instâncias", "boxes", Visao, Atalho::ctrl("1"), Pronto, None;
     VerExecucao: "visao.execucao", "Ver execução", "monitor", Visao, Atalho::ctrl("2"), Pronto, None;
     VerGit: "visao.git", "Ver o Git", "git-branch", Visao, Atalho::ctrl("G"), Pronto, None;
     VerEditor: "visao.editor", "Ver o editor", "file-text", Visao, Atalho::ctrl("3"), Pronto, None;
+    VerTrafego: "visao.trafego", "Ver o tráfego", "server", Visao, Atalho::ctrl("4"), Pronto, None;
+    VerTestes: "visao.testes", "Ver os testes", "flask-conical", Visao, Atalho::ctrl("5"), Pronto, None;
     Localizar: "visao.localizar", "Localizar e substituir no arquivo", "search", Visao, Atalho::ctrl("F"), Pronto, None;
     IrParaLinha: "visao.ir_para_linha", "Ir para a linha…", "arrow-right-to-line", Visao, Atalho::ctrl("J"), Pronto, None;
-    FecharArquivo: "visao.fechar_arquivo", "Fechar arquivo", "x", Visao, Atalho::ctrl_shift("W"), Pronto, None;
+    FecharArquivo: "visao.fechar_arquivo", "Fechar arquivo", "x", Visao, Atalho::ctrl("W"), Pronto, None;
     AlternarAcoes: "visao.painel_acoes", "Mostrar ou ocultar as ações", "panel-left", Visao, Atalho::ctrl("B"), Pronto, None;
     AlternarDetalhes: "visao.painel_detalhes", "Mostrar ou ocultar os detalhes", "info", Visao, Atalho::ctrl("D"), Pronto, None;
 
     Paleta: "app.paleta", "Buscar ações e comandos", "search", Aplicativo, Atalho::ctrl("K"), Pronto, None;
     Atualizar: "app.atualizar", "Verificar o Docker e os projetos", "refresh-cw", Aplicativo, Atalho::so("F5"), Pronto, Some("verificar");
+    AtualizarGerenciador: "app.atualizar_gerenciador", "Atualizar o gerenciador…", "download", Aplicativo, None, Pronto, Some("atualizar");
     AlternarTema: "app.tema", "Trocar o tema", "moon", Aplicativo, None, Pronto, None;
     Sair: "app.sair", "Sair", "log-out", Aplicativo, Atalho::ctrl("Q"), Pronto, None;
 }

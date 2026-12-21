@@ -2,14 +2,15 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ppgs_dominio::{AreaDeTrabalho, Identificador, OperacaoGit, Projeto, RefInstancia};
+use ppgs_dominio::{Ambiente, AreaDeTrabalho, Identificador, OperacaoGit, Projeto, RefInstancia};
 
+use crate::cenarios::{self, Bancada};
 use crate::eventos::{ArquivoVisto, Efeito, Evento, IdTarefa};
 use crate::logs::FonteDeLog;
 use crate::portas::{Acompanhamento, ErroDoGit, MotorDeSandbox, Portas, ProcessoVisto};
@@ -36,11 +37,18 @@ struct Contexto {
     observacao: Arc<Mutex<Option<Acompanhamento>>>,
     logs: Arc<Mutex<HashMap<FonteDeLog, Acompanhamento>>>,
     vigiados: Arc<Mutex<HashMap<Identificador, Vigiado>>>,
+    trafegos: Arc<Mutex<HashMap<Identificador, Acompanhamento>>>,
+    /// Os ambientes a olhar; quem olha os anteriores para ao ver que são outros.
+    ambientes: Arc<Mutex<Arc<Vec<Ambiente>>>>,
     /// Ler o repositório e enviar o retrato também é uma coisa só.
     repositorio: Arc<Mutex<()>>,
     /// Também para os arquivos: uma leitura de antes de uma gravação, contada depois
     /// dela, pareceria uma mudança feita por fora.
     disco: Arc<Mutex<()>>,
+    /// O número da última tentativa de atualização de que se desistiu.
+    desistencia: Arc<AtomicU64>,
+    /// A última tarefa de testes que se mandou parar.
+    interrompidos: Arc<AtomicU64>,
     fechando: Arc<AtomicBool>,
 }
 
@@ -73,14 +81,25 @@ impl Executor {
             observacao: Arc::default(),
             logs: Arc::default(),
             vigiados: Arc::default(),
+            trafegos: Arc::default(),
+            ambientes: Arc::default(),
             repositorio: Arc::default(),
             disco: Arc::default(),
+            desistencia: Arc::default(),
+            interrompidos: Arc::default(),
             fechando: Arc::default(),
         };
         (Self { contexto }, receptor)
     }
 
     pub fn executar(&self, efeito: Efeito) {
+        // Na hora: em uma thread, poderia chegar depois de a versão nova já estar no lugar.
+        if let Efeito::DesistirDaAtualizacao { numero } = efeito {
+            return self.contexto.desistir(numero);
+        }
+        if let Efeito::InterromperCenarios(tarefa) = efeito {
+            return self.contexto.interromper(tarefa);
+        }
         let contexto = self.contexto.clone();
         let nome = "efeito".to_owned();
         if let Err(erro) = thread::Builder::new().name(nome).spawn(move || contexto.realizar(efeito)) {
@@ -119,6 +138,7 @@ impl Drop for Executor {
         self.contexto.fechando.store(true, Ordering::Release);
         trancar(&self.contexto.observacao).take();
         trancar(&self.contexto.logs).clear();
+        trancar(&self.contexto.trafegos).clear();
     }
 }
 
@@ -130,10 +150,22 @@ impl Contexto {
         }
     }
 
+    fn desistir(&self, da_atualizacao: u64) {
+        self.desistencia.fetch_max(da_atualizacao, Ordering::AcqRel);
+    }
+
+    fn interromper(&self, tarefa: IdTarefa) {
+        self.interrompidos.fetch_max(tarefa.0, Ordering::AcqRel);
+    }
+
     fn realizar(&self, efeito: Efeito) {
         match efeito {
             Efeito::VerificarMotor => self.verificar_motor(),
-            Efeito::CarregarProjetos => self.enviar(Evento::ProjetosCarregados(self.portas.projetos.listar())),
+            Efeito::CarregarProjetos => self.enviar(Evento::ProjetosCarregados {
+                projetos: self.portas.projetos.listar(),
+                ambientes: self.portas.ambientes.listar(),
+                cenarios: self.portas.cenarios.listar(),
+            }),
             Efeito::CriarSandbox { tarefa, projeto, pedido } => self.tarefa_no_motor(tarefa, |progresso| {
                 let mut ao_reservar = |s: &ppgs_dominio::Sandbox| {
                     self.enviar(Evento::SandboxReservado { tarefa, sandbox: s.clone() });
@@ -216,6 +248,58 @@ impl Contexto {
             Efeito::BuscarNoProjeto { projeto, numero, consulta } => {
                 let achados = servicos_arquivos::buscar(&*self.portas.arquivos, &projeto, &consulta);
                 self.enviar(Evento::BuscaConcluida { projeto: projeto.id, numero, achados });
+            }
+            Efeito::ProcurarAtualizacao => {
+                self.enviar(Evento::AtualizacaoProcurada(self.portas.atualizador.procurar()));
+            }
+            Efeito::InstalarAtualizacao { numero } => {
+                let mut avanco = |avanco| self.enviar(Evento::AtualizacaoAvancou { numero, avanco });
+                let desistiu =
+                    || self.fechando.load(Ordering::Acquire) || self.desistencia.load(Ordering::Acquire) >= numero;
+                let resultado = self.portas.atualizador.instalar(&mut avanco, &desistiu);
+                self.enviar(Evento::AtualizacaoConcluida { numero, resultado });
+            }
+            Efeito::DesistirDaAtualizacao { numero } => self.desistir(numero),
+            Efeito::VigiarAmbientes(ambientes) => self.vigiar_ambientes(ambientes),
+            Efeito::IniciarAmbiente { tarefa, lugar, ambiente, projetos } => {
+                self.tarefa(tarefa, |progresso| self.portas.ambientes.iniciar(&ambiente, &projetos, lugar, progresso));
+                self.ver_ambiente(&ambiente);
+            }
+            Efeito::PararAmbiente { tarefa, ambiente } => {
+                self.tarefa(tarefa, |progresso| self.portas.ambientes.parar(&ambiente, progresso));
+                self.ver_ambiente(&ambiente);
+            }
+            Efeito::SeguirTrafego(id) => self.seguir_trafego(id),
+            Efeito::ApagarTrafego(id) => self.ou_avisar(self.portas.ambientes.apagar_trafego(&id)),
+            Efeito::Provocar { ambiente, falha } => {
+                self.ou_avisar(self.portas.ambientes.provocar(&ambiente, falha));
+            }
+            Efeito::EnviarRequisicao { tarefa, ambiente, requisicao } => self.tarefa(tarefa, |_| {
+                let marca = self.portas.ambientes.enviar(&ambiente, &requisicao)?;
+                self.enviar(Evento::RequisicaoEnviada { ambiente: ambiente.id.clone(), marca });
+                Ok::<_, String>(())
+            }),
+            Efeito::ExecutarCenarios { tarefa, cenarios, projetos, ambientes } => {
+                let desistiu =
+                    || self.fechando.load(Ordering::Acquire) || self.interrompidos.load(Ordering::Acquire) >= tarefa.0;
+                let bancada = Bancada {
+                    motor: &*self.portas.motor,
+                    ambientes: &*self.portas.ambientes,
+                    projetos: &projetos,
+                    descritos: &ambientes,
+                    desistiu: &desistiu,
+                };
+                for cenario in cenarios.iter().take_while(|_| !desistiu()) {
+                    let mut contar = |andamento| self.enviar(Evento::CenarioAndou(andamento));
+                    let relatorio = cenarios::executar(&bancada, cenario, &mut contar);
+                    self.enviar(Evento::CenarioTerminou(Box::new(relatorio)));
+                }
+                self.enviar(Evento::TarefaConcluida { tarefa, resultado: Ok(()) });
+                self.retratar();
+            }
+            Efeito::InterromperCenarios(tarefa) => self.interromper(tarefa),
+            Efeito::CriarCenario(cenario) => {
+                self.enviar(Evento::CenarioCriado(self.portas.cenarios.criar(&cenario)));
             }
         }
     }
@@ -327,6 +411,44 @@ impl Contexto {
         }
     }
 
+    fn ou_avisar(&self, feito: Result<(), String>) {
+        if let Err(erro) = feito {
+            self.enviar(Evento::Falhou(erro));
+        }
+    }
+
+    fn ver_ambiente(&self, ambiente: &Ambiente) {
+        let registro = self.portas.ambientes.ver(ambiente);
+        self.enviar(Evento::AmbienteVisto { ambiente: ambiente.id.clone(), registro });
+    }
+
+    /// Olha os programas de cada ambiente e conta o que mudou.
+    fn vigiar_ambientes(&self, ambientes: Vec<Ambiente>) {
+        let estes = Arc::new(ambientes);
+        *trancar(&self.ambientes) = Arc::clone(&estes);
+        let mut vistos = HashMap::new();
+        while Arc::ptr_eq(&estes, &trancar(&self.ambientes)) && !self.fechando.load(Ordering::Acquire) {
+            for ambiente in estes.iter() {
+                let registro = self.portas.ambientes.ver(ambiente);
+                if vistos.get(&ambiente.id) != Some(&registro) {
+                    vistos.insert(ambiente.id.clone(), registro.clone());
+                    self.enviar(Evento::AmbienteVisto { ambiente: ambiente.id.clone(), registro });
+                }
+            }
+            thread::sleep(RONDA);
+        }
+    }
+
+    fn seguir_trafego(&self, id: Identificador) {
+        let (contexto, ambiente) = (self.clone(), id.clone());
+        let ao_receber =
+            move |troca| contexto.enviar(Evento::TrocaVista { ambiente: ambiente.clone(), troca: Box::new(troca) });
+        match self.portas.ambientes.acompanhar_trafego(&id, true, Box::new(ao_receber)) {
+            Ok(acompanhamento) => _ = trancar(&self.trafegos).insert(id, acompanhamento),
+            Err(erro) => self.enviar(Evento::Falhou(format!("O tráfego não pôde ser lido: {erro}"))),
+        }
+    }
+
     fn retratar(&self) {
         let _ordem = trancar(&self.retrato);
         match self.portas.motor.listar() {
@@ -390,6 +512,9 @@ impl Contexto {
                 motor.acompanhar_logs(alvo, desde, true, ao_receber, ao_encerrar).map_err(|e| e.to_string())
             }
             FonteDeLog::Local(projeto) => self.portas.processos.acompanhar_log(projeto, true, ao_receber),
+            FonteDeLog::Servico { ambiente, servico } => {
+                self.portas.ambientes.acompanhar_log(ambiente, servico, true, ao_receber)
+            }
         };
         match iniciado {
             Ok(acompanhamento) => {

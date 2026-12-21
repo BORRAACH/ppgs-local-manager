@@ -2,6 +2,9 @@
 //! (um comando do usuário) e por [`Sessao::aplicar`] (um evento do mundo); as duas
 //! devolvem os efeitos a realizar. Não há E/S aqui, por isso tudo é testável.
 
+mod ambientes;
+mod atualizacao;
+mod cenarios;
 mod editor;
 mod git;
 mod local;
@@ -9,7 +12,8 @@ mod local;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ppgs_dominio::{
-    Estado, Identificador, Instancia, MAX_INSTANCIAS, PedidoDeSandbox, Projeto, RefInstancia, Sandbox, Sinal,
+    Ambiente, Cenario, Estado, Identificador, Instancia, MAX_INSTANCIAS, PedidoDeSandbox, Projeto, RefInstancia,
+    Sandbox, Sinal,
 };
 
 use crate::comandos::{Disponibilidade, Grupo, IdComando};
@@ -17,6 +21,9 @@ use crate::eventos::{Efeito, Evento, IdTarefa};
 use crate::logs::{BufferDeLog, FonteDeLog};
 use crate::portas::{EstadoObservado, Preferencias, ProjetoComDefeito, SandboxObservado, Tema};
 
+pub use ambientes::EstadoDoAmbiente;
+pub use atualizacao::Atualizacao;
+pub use cenarios::{Rodando, Testes};
 pub use editor::{BuscaNoProjeto, Documento, EstadoDoDocumento, EstadoDoEditor, TextoAberto};
 pub use git::{Diferenca, EstadoDoGit, PedidoDeSenha};
 pub use local::Local;
@@ -27,6 +34,8 @@ pub enum Aba {
     Sandbox(Identificador),
     /// Um projeto na máquina: a execução e o Git dele.
     Projeto(Identificador),
+    /// Projetos rodando juntos, e o que passa entre eles.
+    Ambiente(Identificador),
 }
 
 /// O que uma tarefa ocupa; enquanto isso, ele não aceita outros comandos.
@@ -36,6 +45,7 @@ pub enum Ocupa {
     /// A execução de um projeto na máquina.
     Local(Identificador),
     Git(Identificador),
+    Ambiente(Identificador),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +100,12 @@ pub struct Sessao {
     git: BTreeMap<Identificador, EstadoDoGit>,
     editor: BTreeMap<Identificador, EstadoDoEditor>,
     senhas_pedidas: BTreeMap<IdTarefa, PedidoDeSenha>,
+    atualizacao: Atualizacao,
+    proxima_atualizacao: u64,
+    ambientes: Vec<Ambiente>,
+    estados_dos_ambientes: BTreeMap<Identificador, EstadoDoAmbiente>,
+    trafegos_seguidos: HashSet<Identificador>,
+    testes: Testes,
 }
 
 impl Default for Sessao {
@@ -113,6 +129,12 @@ impl Default for Sessao {
             git: BTreeMap::new(),
             editor: BTreeMap::new(),
             senhas_pedidas: BTreeMap::new(),
+            atualizacao: Atualizacao::default(),
+            proxima_atualizacao: 0,
+            ambientes: Vec::new(),
+            estados_dos_ambientes: BTreeMap::new(),
+            trafegos_seguidos: HashSet::new(),
+            testes: Testes::default(),
         }
     }
 }
@@ -157,7 +179,7 @@ impl Sessao {
     pub fn ativo(&self) -> Option<&Sandbox> {
         match self.ativo.as_ref()? {
             Aba::Sandbox(id) => self.sandboxes.get(id),
-            Aba::Projeto(_) => None,
+            _ => None,
         }
     }
 
@@ -165,7 +187,7 @@ impl Sessao {
     pub fn projeto_ativo(&self) -> Option<&Projeto> {
         match self.ativo.as_ref()? {
             Aba::Projeto(id) => self.projeto(id),
-            Aba::Sandbox(_) => None,
+            _ => None,
         }
     }
 
@@ -186,8 +208,12 @@ impl Sessao {
         self.logs.get(fonte)
     }
 
-    /// O log que está em questão: o do projeto aberto ou o da instância selecionada.
+    /// O log que está em questão: o do projeto aberto, o do programa escolhido no ambiente ou
+    /// o da instância selecionada.
     pub fn fonte(&self) -> Option<FonteDeLog> {
+        if let Some((ambiente, servico)) = self.ambiente_ativo().zip(self.programa_escolhido()) {
+            return Some(FonteDeLog::Servico { ambiente: ambiente.id.clone(), servico: servico.clone() });
+        }
         match self.projeto_ativo() {
             Some(projeto) => Some(FonteDeLog::Local(projeto.id.clone())),
             None => self.selecionada().map(|(alvo, _)| FonteDeLog::Instancia(alvo.clone())),
@@ -220,7 +246,7 @@ impl Sessao {
     pub fn motivo_para(&self, id: IdComando, alvo: Option<&RefInstancia>) -> Option<String> {
         use IdComando as C;
         if id.espec().disponibilidade == Disponibilidade::Planejado {
-            return Some("Ainda não está pronto: chega com os cenários de teste".into());
+            return Some("Ainda não está pronto".into());
         }
         match id {
             C::NovoSandbox => self.sem_motor().or_else(|| {
@@ -231,9 +257,10 @@ impl Sessao {
                 if sandbox.instancias.len() >= MAX_INSTANCIAS {
                     return Some(format!("O sandbox já tem o máximo de {MAX_INSTANCIAS} instâncias"));
                 }
-                self.projeto(&sandbox.projeto)
-                    .is_none()
-                    .then(|| format!("O projeto {} não está mais cadastrado", sandbox.projeto))
+                let Some(projeto) = &sandbox.projeto else {
+                    return Some("As instâncias deste sandbox vêm da descrição do ambiente".into());
+                };
+                self.projeto(projeto).is_none().then(|| format!("O projeto {projeto} não está mais cadastrado"))
             }),
             C::IniciarTodas => self.sandbox_livre().err().or_else(|| {
                 self.alvos(Sinal::PedidoDeInicio).is_empty().then(|| "Nenhuma instância parada neste sandbox".into())
@@ -245,6 +272,14 @@ impl Sessao {
             C::IniciarInstancia => self.instancia_aceita(alvo, Sinal::PedidoDeInicio),
             C::PararInstancia => self.instancia_aceita(alvo, Sinal::PedidoDeParada),
             C::ReiniciarInstancia => self.instancia_aceita(alvo, Sinal::PedidoDeReinicio),
+            C::VerLogs if self.ambiente_ativo().is_some() => None,
+            C::ExecutarCenarios => self.motivo_do_teste(),
+            C::InterromperCenarios => self.motivo_para_nao_interromper(),
+            C::VerTestes => {
+                let nada = self.ambiente_ativo().is_none() && self.ativo().is_none();
+                nada.then(|| "Abra um ambiente ou um sandbox primeiro".into())
+            }
+            C::VerTrafego => self.ambiente_ativo().is_none().then(|| "Nenhum ambiente aberto".into()),
             C::VerLogs | C::AbrirPastaDeDados => self.sem_selecao(alvo),
             C::SeguirFim => self.fonte().is_none().then(|| "Selecione uma instância ou abra um projeto".into()),
             C::CopiarLog | C::LimparLog => {
@@ -252,11 +287,13 @@ impl Sessao {
                 vazio.then(|| "O log está vazio".into())
             }
             C::FecharAba => self.ativo.is_none().then(|| "Nenhuma aba aberta".into()),
+            C::AtualizarGerenciador => self.motivo_sem_atualizacao(),
             C::VerInstancias => self.ativo().is_none().then(|| "Nenhum sandbox aberto".into()),
             _ => match id.espec().grupo {
                 Grupo::Local => self.motivo_local(id),
                 Grupo::Git => self.motivo_git(id),
                 Grupo::Arquivo => self.motivo_editor(id),
+                Grupo::Ambiente => self.motivo_do_ambiente(id),
                 _ if matches!(id, C::Localizar | C::IrParaLinha | C::FecharArquivo) => self.motivo_editor(id),
                 _ if matches!(id, C::VerExecucao | C::VerGit | C::VerEditor) => {
                     self.projeto_ativo().is_none().then(|| SEM_PROJETO.into())
@@ -318,7 +355,9 @@ impl Sessao {
 
     /// Os efeitos com que o gerenciador começa.
     pub fn iniciar(&self) -> Vec<Efeito> {
-        vec![Efeito::VerificarMotor, Efeito::CarregarProjetos]
+        let mut efeitos = vec![Efeito::VerificarMotor, Efeito::CarregarProjetos];
+        efeitos.extend(self.procurar_atualizacao());
+        efeitos
     }
 
     /// Executa um comando sobre o sandbox ativo ou a instância selecionada. Um
@@ -338,6 +377,7 @@ impl Sessao {
             C::IniciarInstancia => self.operar_selecionada(Sinal::PedidoDeInicio),
             C::PararInstancia => self.operar_selecionada(Sinal::PedidoDeParada),
             C::ReiniciarInstancia => self.operar_selecionada(Sinal::PedidoDeReinicio),
+            C::VerLogs if self.ambiente_ativo().is_some() => self.seguir_log_do_programa(),
             C::VerLogs => self.seguir_log_da_selecionada(),
             C::LimparLog => {
                 if let Some(buffer) = self.fonte().and_then(|fonte| self.logs.get_mut(&fonte)) {
@@ -366,6 +406,9 @@ impl Sessao {
             _ => match id.espec().grupo {
                 Grupo::Local => self.executar_local(id),
                 Grupo::Git => self.executar_git(id),
+                Grupo::Ambiente => self.executar_no_ambiente(id),
+                _ if id == C::ExecutarCenarios => self.testar(None),
+                _ if id == C::InterromperCenarios => self.interromper_testes(),
                 _ if id == C::SalvarArquivo => self.salvar_arquivo(),
                 _ => Vec::new(),
             },
@@ -453,7 +496,7 @@ impl Sessao {
 
     fn adicionar_instancia(&mut self) -> Vec<Efeito> {
         let Some(sandbox) = self.ativo().cloned() else { return Vec::new() };
-        let Some(projeto) = self.projeto(&sandbox.projeto).cloned() else { return Vec::new() };
+        let Some(projeto) = sandbox.projeto.as_ref().and_then(|p| self.projeto(p)).cloned() else { return Vec::new() };
         let nome = match sandbox.proximo_nome() {
             Ok(nome) => nome,
             Err(erro) => {
@@ -461,7 +504,7 @@ impl Sessao {
                 return Vec::new();
             }
         };
-        let instancia = Instancia::nova(nome.clone());
+        let instancia = Instancia::nova(nome.clone(), projeto.id.clone());
         if let Some(atual) = self.sandboxes.get_mut(&sandbox.id) {
             atual.instancias.push(instancia.clone());
         }
@@ -522,16 +565,27 @@ impl Sessao {
         match evento {
             Evento::MotorVerificado(Ok(versao)) => self.motor = SituacaoDoMotor::Disponivel(versao),
             Evento::MotorVerificado(Err(erro)) => self.motor = SituacaoDoMotor::Indisponivel(erro.to_string()),
-            Evento::ProjetosCarregados(lidos) => {
+            Evento::ProjetosCarregados { projetos, ambientes, cenarios } => {
                 self.projetos.clear();
                 self.defeitos.clear();
-                for lido in lidos {
+                for lido in projetos {
                     match lido {
                         Ok(projeto) => self.projetos.push(projeto),
                         Err(defeito) => self.defeitos.push(defeito),
                     }
                 }
-                return self.vigiar_locais();
+                let mut efeitos = self.vigiar_locais();
+                self.testes.cenarios.clear();
+                for lido in cenarios {
+                    match lido {
+                        Ok(cenario) => self.testes.cenarios.push(cenario),
+                        Err(defeito) => self.defeitos.push(defeito),
+                    }
+                }
+                let (bons, ruins): (Vec<_>, Vec<_>) = ambientes.into_iter().partition(Result::is_ok);
+                self.defeitos.extend(ruins.into_iter().filter_map(Result::err));
+                efeitos.extend(self.ambientes_carregados(bons.into_iter().flatten().collect()));
+                return efeitos;
             }
             Evento::SandboxReservado { tarefa, sandbox } => {
                 if let Some(tarefa) = self.tarefas.get_mut(&tarefa) {
@@ -578,6 +632,20 @@ impl Sessao {
                 return self.arquivo_criado(&projeto, caminho, resultado);
             }
             Evento::BuscaConcluida { projeto, numero, achados } => self.busca_concluida(&projeto, numero, achados),
+            Evento::AtualizacaoProcurada(achada) => self.atualizacao_procurada(achada),
+            Evento::AtualizacaoAvancou { numero, avanco } => self.atualizacao_avancou(numero, avanco),
+            Evento::AtualizacaoConcluida { numero, resultado } => self.atualizacao_concluida(numero, resultado),
+            Evento::AmbienteVisto { ambiente, registro } => self.ambiente_visto(&ambiente, registro),
+            Evento::TrocaVista { ambiente, troca } => self.troca_vista(&ambiente, *troca),
+            Evento::RequisicaoEnviada { ambiente, marca } => self.requisicao_enviada(&ambiente, marca),
+            Evento::CenarioAndou(andamento) => self.cenario_andou(andamento),
+            Evento::CenarioTerminou(relatorio) => self.cenario_terminou(*relatorio),
+            Evento::CenarioCriado(Ok(caminho)) => {
+                self.avisar(Tom::Sucesso, format!("Teste criado em {}", caminho.display()));
+                return vec![Efeito::CarregarProjetos];
+            }
+            Evento::CenarioCriado(Err(erro)) => self.avisar(Tom::Erro, format!("O teste não foi criado: {erro}")),
+            Evento::Falhou(erro) => self.avisar(Tom::Erro, erro),
             Evento::DiferencaVista { projeto, arquivo, texto } => self.diferenca_vista(&projeto, &arquivo, texto),
         }
         Vec::new()
@@ -586,12 +654,16 @@ impl Sessao {
     fn concluir(&mut self, id: IdTarefa, resultado: Result<(), String>) -> Vec<Efeito> {
         let Some(tarefa) = self.tarefas.remove(&id) else { return Vec::new() };
         self.senhas_pedidas.remove(&id);
+        if self.testes_concluidos(id) {
+            return Vec::new();
+        }
         let efeitos = match &tarefa.ocupa {
             Some(Ocupa::Git(projeto)) => self.git_concluido(projeto, id, resultado.is_ok()),
             Some(Ocupa::Local(projeto)) => {
                 self.local_concluido(projeto, resultado.is_ok());
                 Vec::new()
             }
+            Some(Ocupa::Ambiente(ambiente)) => self.ambiente_concluido(ambiente),
             _ => Vec::new(),
         };
         match resultado {
@@ -644,7 +716,7 @@ impl Sessao {
         let mut quedas = Vec::new();
         for vista in &observado.instancias {
             if sandbox.instancia(&vista.nome).is_none() {
-                sandbox.instancias.push(Instancia::nova(vista.nome.clone()));
+                sandbox.instancias.push(Instancia::nova(vista.nome.clone(), vista.projeto.clone()));
             }
             let Some(instancia) = sandbox.instancia_mut(&vista.nome) else { continue };
             let sinal = match vista.estado {
@@ -666,6 +738,10 @@ impl Sessao {
             sandbox.instancias.retain(|i| observado.instancias.iter().any(|v| v.nome == i.nome));
         }
         sandbox.instancias.sort_by(|a, b| a.nome.cmp(&b.nome));
+        // O ambiente conta as próprias quedas; num cenário, elas fazem parte do teste.
+        if Cenario::e_palco(&observado.id) || self.sandboxes.get(&observado.id).is_some_and(|s| self.do_ambiente(s)) {
+            return;
+        }
         for queda in quedas {
             self.avisar(Tom::Erro, queda);
         }

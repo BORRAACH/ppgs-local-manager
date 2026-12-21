@@ -12,6 +12,11 @@ pub enum FonteDeLog {
     Instancia(RefInstancia),
     /// Um projeto rodando direto na máquina.
     Local(Identificador),
+    /// Um programa dentro de um ambiente.
+    Servico {
+        ambiente: Identificador,
+        servico: Identificador,
+    },
 }
 
 impl std::fmt::Display for FonteDeLog {
@@ -19,6 +24,7 @@ impl std::fmt::Display for FonteDeLog {
         match self {
             Self::Instancia(alvo) => alvo.fmt(f),
             Self::Local(projeto) => projeto.fmt(f),
+            Self::Servico { ambiente, servico } => write!(f, "{ambiente}/{servico}"),
         }
     }
 }
