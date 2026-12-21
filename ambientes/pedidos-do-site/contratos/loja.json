@@ -1,0 +1,64 @@
+{
+  "$comment": "De um lado, o que services/lojaSite.py (PPGS System) publica; do outro, a interface Loja em src/loja/tipos.ts (PPGS Site). Tudo aqui é público.",
+  "type": "object",
+  "required": ["versao", "nome", "whatsapp", "aceitaPedidos", "aceitaReservas", "horarios", "reserva", "pedidoMinimo", "cidade", "bairros", "menorTaxa", "esgotados", "combos", "cardapio", "recebendoPedidos", "chaveVerificacao"],
+  "properties": {
+    "versao": { "const": 2 },
+    "nome": { "type": "string", "minLength": 1 },
+    "whatsapp": { "type": "string", "pattern": "^([0-9]{12,13})?$" },
+    "aceitaPedidos": { "type": "boolean" },
+    "aceitaReservas": { "type": "boolean" },
+    "recebendoPedidos": { "type": "boolean" },
+    "chaveVerificacao": { "type": "string" },
+    "horarios": { "type": "object", "required": ["0", "1", "2", "3", "4", "5", "6"] },
+    "reserva": {
+      "type": "object",
+      "required": ["antecedenciaMin", "dias", "pessoas"],
+      "properties": {
+        "antecedenciaMin": { "type": "integer", "minimum": 0 },
+        "dias": { "type": "integer", "minimum": 1 },
+        "pessoas": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "pedidoMinimo": { "type": "integer", "minimum": 0 },
+    "cidade": { "type": "string" },
+    "bairros": { "type": "array", "items": { "type": "string" } },
+    "menorTaxa": { "type": ["integer", "null"], "minimum": 0 },
+    "esgotados": { "type": "array", "items": { "type": "string" } },
+    "combos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["nome", "valor", "quantidade", "tamanho", "pizzas"],
+        "properties": {
+          "valor": { "type": "integer", "minimum": 0 },
+          "quantidade": { "type": "integer", "minimum": 1 },
+          "tamanho": { "enum": ["mini", "broto", "grande"] },
+          "pizzas": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "cardapio": {
+      "type": "object",
+      "required": ["pizzas", "bordas", "adicionaisPizza", "lanches", "adicionaisLanche", "acai", "adicionaisAcai", "bebidas", "outros"],
+      "properties": {
+        "pizzas": { "type": "array", "items": { "$ref": "item-com-opcoes.json" } },
+        "lanches": { "type": "array", "items": { "$ref": "item-com-opcoes.json" } },
+        "bordas": { "type": "array", "items": { "$ref": "item.json" } },
+        "adicionaisPizza": {
+          "type": "array",
+          "items": {
+            "allOf": [{ "$ref": "item.json" }],
+            "required": ["precoMetade"],
+            "properties": { "precoMetade": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "adicionaisLanche": { "type": "array", "items": { "$ref": "item.json" } },
+        "acai": { "type": "array", "items": { "$ref": "item.json" } },
+        "adicionaisAcai": { "type": "array", "items": { "$ref": "item.json" } },
+        "bebidas": { "type": "array", "items": { "$ref": "item.json" } },
+        "outros": { "type": "array", "items": { "$ref": "item.json" } }
+      }
+    }
+  }
+}

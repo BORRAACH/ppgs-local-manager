@@ -1,0 +1,35 @@
+nome = "O pedido do site chega ao PPGS System"
+
+[[passo]]
+nome = "O site lê o cardápio"
+requisitar = "GET /api/loja"
+de = "ppgs-site"
+codigo = 200
+resposta_contem = '"recebendoPedidos": true'
+guardar = { pizza = "/cardapio/pizzas/0/codigo", preco = "/cardapio/pizzas/0/precos/grande" }
+
+[[passo]]
+nome = "O site envia o pedido"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "be98b211865d0efc786bde8b892c21b5",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "retirada",
+  "pagamento": "pix",
+  "observacoes": "Sem cebola",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": ${preco}
+}
+'''
+codigo = 201
+guardar = { codigo = "/codigo" }
+
+[[passo]]
+nome = "O pedido espera o atendente com o que o cliente escreveu"
+executar = ["cat", "/dados/pedidos_web/${codigo}.json"]
+em = "ppgs-system"
+saida_contem = "Sem cebola"

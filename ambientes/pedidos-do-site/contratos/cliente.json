@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "required": ["nome", "telefone"],
+  "properties": {
+    "nome": { "type": "string", "minLength": 1 },
+    "telefone": { "type": "string", "minLength": 10 }
+  }
+}

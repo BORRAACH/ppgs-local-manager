@@ -1,0 +1,13 @@
+{
+  "$comment": "Só três respostas. A probabilidade e o motivo são conversa interna da pizzaria e não podem sair.",
+  "type": "object",
+  "required": ["situacao", "taxa", "bairro"],
+  "additionalProperties": false,
+  "properties": {
+    "situacao": { "enum": ["entrega", "confirmar", "nao_entrega"] },
+    "taxa": { "type": ["integer", "null"], "minimum": 0 },
+    "bairro": { "type": "string" }
+  },
+  "if": { "properties": { "situacao": { "const": "entrega" } } },
+  "then": { "properties": { "taxa": { "type": "integer" } } }
+}

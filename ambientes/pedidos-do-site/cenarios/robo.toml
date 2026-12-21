@@ -1,0 +1,65 @@
+# O container não alcança a internet: a Cloudflare nunca responde, e na dúvida o receptor recusa.
+nome = "Um robô não passa da verificação"
+
+[[passo]]
+nome = "O site lê o cardápio"
+requisitar = "GET /api/loja"
+de = "ppgs-site"
+codigo = 200
+resposta_contem = '"recebendoPedidos": true'
+guardar = { pizza = "/cardapio/pizzas/0/codigo", preco = "/cardapio/pizzas/0/precos/grande" }
+
+[[passo]]
+nome = "A verificação contra robôs é ligada"
+executar = ["python", "-c", "import json; p = '/dados/Config/receptor.json'; d = json.load(open(p)); d['turnstile'] = {'chaveSite': 'de-teste', 'secreta': 'de-teste'}; json.dump(d, open(p, 'w'))"]
+em = "ppgs-system"
+
+[[passo]]
+nome = "O receptor reinicia com ela"
+reiniciar = "receptor"
+
+[[passo]]
+nome = "O receptor volta a atender"
+executar = ["python", "-c", "import socket, time\nwhile socket.socket().connect_ex(('127.0.0.1', 8791)): time.sleep(0.2)"]
+em = "receptor"
+
+[[passo]]
+nome = "Um robô envia sem o comprovante"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "6d67f24e6f2cff6ed5b0495fab78618a",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "retirada",
+  "pagamento": "pix",
+  "observacoes": "Sem cebola",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": ${preco}
+}
+'''
+codigo = 403
+resposta_contem = '"erro": "verificacao"'
+
+[[passo]]
+nome = "Sem a Cloudflare para confirmar, nada entra"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "6d67f24e6f2cff6ed5b0495fab78618a",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "retirada",
+  "pagamento": "pix",
+  "observacoes": "Sem cebola",
+  "verificacao": "inventado",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": ${preco}
+}
+'''
+codigo = 503
+resposta_contem = '"erro": "verificacao_fora"'

@@ -1,0 +1,9 @@
+{
+  "$comment": "O endereço vai no corpo, e não na URL, para não ficar no registro de ninguém pelo caminho.",
+  "type": "object",
+  "required": ["versao", "endereco"],
+  "properties": {
+    "versao": { "const": 2 },
+    "endereco": { "$ref": "endereco.json" }
+  }
+}

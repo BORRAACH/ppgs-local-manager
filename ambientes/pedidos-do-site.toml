@@ -1,0 +1,96 @@
+# O caminho de um pedido ou de uma reserva, do site ao PPGS System, sem tocar em nada de
+# verdade:
+#
+#   navegador ─ POST /api/pedidos ─▶ receptor ─ pedidos_web/ ─▶ PPGS System
+#
+# O receptor é um programa do próprio PPGS System e roda na mesma máquina que ele: os dois só
+# se falam pela pasta de dados. A escuta fica onde, na loja, fica o túnel da Cloudflare.
+
+id = "pedidos-do-site"
+nome = "Pedidos do site"
+descricao = "O site envia pedidos e reservas ao receptor, que os deixa para o PPGS System"
+
+[[servico]]
+projeto = "ppgs-site"
+ambiente = { VITE_API_URL = "${escuta:receptor}" }
+
+# Começa com os arquivos de pedidos-do-site/dados/ppgs-system/: a loja aberta o dia todo, um
+# WhatsApp que não existe, um bairro com taxa e outro em que nunca se entrega, e só o site deste
+# ambiente podendo enviar.
+[[servico]]
+projeto = "ppgs-system"
+
+[servico.ambiente]
+# Nunca os pedidos, os clientes e as preferências de verdade.
+PIZZARIA_DADOS = "${dados}"
+# Sem isto, a chave local iria para o chaveiro da sua sessão.
+PIZZARIA_COFRE_ARQUIVO = "${dados}/chave_local"
+# Nenhuma impressora é encontrada: aprovar um pedido de teste não pode gastar papel.
+CUPS_SERVER = "/dev/null"
+# Desliga o autoatualizador (git merge ao abrir) e a instalação de pacotes.
+PIZZARIA_EMPACOTADO = "1"
+PIZZARIA_VERSAO = "teste"
+
+[[servico]]
+nome = "receptor"
+projeto = "ppgs-system"
+dados_de = "ppgs-system"
+ambiente = { PIZZARIA_DADOS = "${dados}" }
+
+[servico.comando]
+# Num container, 127.0.0.1 não é alcançado de fora dele. O receptor só aceita outro endereço
+# porque o site configurado é local.
+isolado = ["python", "-u", "-m", "receptor", "--escutar", "0.0.0.0"]
+maquina = [".venv/bin/python", "-u", "-m", "receptor"]
+
+[[ligacao]]
+de = "ppgs-site"
+para = "receptor"
+porta = 8787
+destino = "receptor:8791"
+# Só responde 200 depois que o PPGS System publicou o cardápio.
+pronto = "/api/loja"
+
+# O combinado para cada rota: um JSON Schema por mensagem, em pedidos-do-site/contratos/.
+
+[[contrato]]
+rota = "GET /api/loja"
+resposta = { 200 = "loja.json", 503 = "erro.json" }
+
+[[contrato]]
+rota = "POST /api/entrega"
+pedido = "consulta-de-entrega.json"
+
+[contrato.resposta]
+200 = "resposta-da-entrega.json"
+400 = "erro.json"
+403 = "erro.json"
+429 = "erro.json"
+503 = "erro.json"
+
+[[contrato]]
+rota = "POST /api/pedidos"
+pedido = "pedido.json"
+
+# 200 quando a chave já foi usada: é o mesmo pedido, e não outro.
+[contrato.resposta]
+200 = "pedido-recebido.json"
+201 = "pedido-recebido.json"
+400 = "erro.json"
+403 = "erro.json"
+409 = "erro.json"
+429 = "erro.json"
+503 = "erro.json"
+
+[[contrato]]
+rota = "POST /api/reservas"
+pedido = "reserva.json"
+
+[contrato.resposta]
+200 = "reserva-recebida.json"
+201 = "reserva-recebida.json"
+400 = "erro.json"
+403 = "erro.json"
+409 = "erro.json"
+429 = "erro.json"
+503 = "erro.json"

@@ -1,0 +1,13 @@
+{
+  "$comment": "O CEP é opcional: a pizzaria trabalha com rua e bairro.",
+  "type": "object",
+  "required": ["logradouro", "numero", "bairro", "cidade"],
+  "properties": {
+    "cep": { "type": "string", "pattern": "^([0-9]{5}-?[0-9]{3})?$" },
+    "logradouro": { "type": "string", "minLength": 1 },
+    "numero": { "type": "string", "minLength": 1 },
+    "complemento": { "type": "string" },
+    "bairro": { "type": "string", "minLength": 1 },
+    "cidade": { "type": "string", "minLength": 1 }
+  }
+}

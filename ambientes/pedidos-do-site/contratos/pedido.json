@@ -1,0 +1,43 @@
+{
+  "$comment": "De um lado, o que o PPGS Site envia; do outro, o que receptor/contrato.py (PPGS System) aceita. Os itens só têm códigos: quem diz o preço é o receptor. Dinheiro em centavos.",
+  "allOf": [{ "$ref": "envelope.json" }],
+  "required": ["cliente", "tipo", "pagamento", "itens", "totalVisto"],
+  "properties": {
+    "cliente": { "$ref": "cliente.json" },
+    "tipo": { "enum": ["entrega", "retirada"] },
+    "endereco": { "type": ["object", "null"] },
+    "pagamento": { "enum": ["pix", "dinheiro", "cartao"] },
+    "troco": { "type": "string" },
+    "observacoes": { "type": "string" },
+    "itens": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["codigo", "qtd"],
+        "properties": {
+          "codigo": { "type": "string", "pattern": "^[a-z-]+/[a-z0-9-]+$" },
+          "opcao": { "type": "string" },
+          "metade": { "type": "string" },
+          "borda": { "type": "string" },
+          "adicionais": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["codigo"],
+              "properties": {
+                "codigo": { "type": "string", "pattern": "^[a-z-]+/[a-z0-9-]+$" },
+                "parte": { "enum": ["inteira", "primeira", "segunda"] }
+              }
+            }
+          },
+          "observacao": { "type": "string" },
+          "qtd": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "totalVisto": { "type": "integer", "minimum": 0 }
+  },
+  "if": { "properties": { "tipo": { "const": "entrega" } } },
+  "then": { "required": ["endereco"], "properties": { "endereco": { "$ref": "endereco.json" } } }
+}

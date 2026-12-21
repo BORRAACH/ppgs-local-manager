@@ -1,0 +1,57 @@
+# O preço é sempre o do PPGS System. O que veio do site só serve para descobrir que ele mudou.
+nome = "O cliente confirma o preço novo antes de pedir"
+
+[[passo]]
+nome = "O site lê o cardápio"
+requisitar = "GET /api/loja"
+de = "ppgs-site"
+codigo = 200
+resposta_contem = '"recebendoPedidos": true'
+guardar = { pizza = "/cardapio/pizzas/0/codigo", preco = "/cardapio/pizzas/0/precos/grande" }
+
+[[passo]]
+nome = "O site envia um total antigo"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "6e0203458c55c58b385bca7606a1ef91",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "retirada",
+  "pagamento": "pix",
+  "observacoes": "Sem cebola",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": 1
+}
+'''
+codigo = 409
+resposta_contem = '"erro": "total_mudou"'
+guardar = { total = "/total" }
+
+[[passo]]
+nome = "O cliente aceita o valor certo"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "91437e18871e426aa3113ca7dbc579fe",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "retirada",
+  "pagamento": "pix",
+  "observacoes": "Sem cebola",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": ${total}
+}
+'''
+codigo = 201
+guardar = { codigo = "/codigo" }
+
+[[passo]]
+nome = "O PPGS System tem um pedido só"
+executar = ["python", "-c", "import receptor.caixa as c; print(c.codigos('/dados/pedidos_web'))"]
+em = "ppgs-system"
+saida_contem = "['${codigo}']"

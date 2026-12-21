@@ -1,0 +1,87 @@
+# Não há quem veja um pedido, mas a reserva é para depois e só vale quando alguém confirma.
+nome = "Com o PPGS System fechado, só as reservas entram"
+
+[[passo]]
+nome = "O site lê o cardápio"
+requisitar = "GET /api/loja"
+de = "ppgs-site"
+codigo = 200
+resposta_contem = '"recebendoPedidos": true'
+guardar = { pizza = "/cardapio/pizzas/0/codigo", preco = "/cardapio/pizzas/0/precos/grande" }
+
+[[passo]]
+nome = "O PPGS System fecha"
+parar = "ppgs-system"
+
+[[passo]]
+nome = "Passam os três minutos em que ele ainda conta como aberto"
+executar = ["python", "-c", "import os; os.utime('/dados/pedidos_web/publicado/loja.json', (0, 0))"]
+em = "receptor"
+
+[[passo]]
+nome = "Um pedido é recusado"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "b835c7fb58daf4f0a29095f6b1294814",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "retirada",
+  "pagamento": "pix",
+  "observacoes": "Sem cebola",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": ${preco}
+}
+'''
+codigo = 503
+resposta_contem = '"erro": "sistema_fechado"'
+
+[[passo]]
+nome = "Uma reserva entra"
+requisitar = "POST /api/reservas"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "89f7211d25dfd38d9cd1cbe8ef46bb29",
+  "cliente": { "nome": "Bia Teste", "telefone": "(00) 90000-0002" },
+  "dia": "${amanha}",
+  "hora": "20:00",
+  "pessoas": 4
+}
+'''
+codigo = 201
+guardar = { reserva = "/codigo" }
+
+[[passo]]
+nome = "O PPGS System abre"
+iniciar = "ppgs-system"
+
+[[passo]]
+nome = "A reserva que esperava vai para a agenda"
+executar = ["sh", "-c", "until test -e /dados/pedidos_web/reservas/importadas/${reserva}.json; do sleep 0.2; done"]
+em = "ppgs-system"
+limite_s = 60
+
+[[passo]]
+nome = "Os pedidos voltam a entrar"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "b835c7fb58daf4f0a29095f6b1294814",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "retirada",
+  "pagamento": "pix",
+  "observacoes": "Sem cebola",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": ${preco}
+}
+'''
+codigo = 201
+guardar = { codigo = "/codigo" }

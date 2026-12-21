@@ -1,0 +1,35 @@
+# O site em que o cliente faz o próprio pedido ou reserva. Ele envia ao receptor do PPGS
+# System, no endereço de VITE_API_URL; sem essa variável, no mesmo endereço do site, que é
+# como ele é publicado. Sem receptor, o pedido só segue pelo WhatsApp.
+
+id = "ppgs-site"
+nome = "PPGS Site"
+descricao = "Cardápio e pedidos pela internet, feitos pelo próprio cliente"
+raiz = "../../../PPGS-Site"            # relativa a este arquivo
+
+[imagem]
+dockerfile = "Dockerfile"
+dependencias = ["package.json", "package-lock.json"]
+
+[execucao]
+comando = ["vite", "--host", "0.0.0.0", "--port", "5173", "--strictPort"]
+pasta_codigo = "/app"
+pasta_dados = "/dados"
+# Escondido, node_modules vira uma pasta vazia e gravável: é nela que o Vite guarda o
+# cache. Os .env podem ter o endereço do servidor de verdade.
+ocultar = ["node_modules", ".git", ".env", ".env.local"]
+
+[limites]
+memoria_mb = 1024
+cpus = 1.0
+
+[local]
+# Sem --strictPort, o Vite trocaria de porta em silêncio se esta estivesse ocupada.
+comando = ["npm", "run", "dev", "--", "--port", "5173", "--strictPort"]
+porta = 5173
+
+# O Vite atualiza a página sozinho, e também se reinicia quando a própria configuração ou
+# um .env muda. Só trocar as dependências precisa de um reinício daqui.
+[local.observar]
+extensoes = ["package-lock.json"]
+ignorar = ["node_modules", ".git", "dist", "graphify-out"]

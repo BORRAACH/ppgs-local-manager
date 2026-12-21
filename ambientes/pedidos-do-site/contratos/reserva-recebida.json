@@ -1,0 +1,6 @@
+{
+  "type": "object",
+  "required": ["codigo"],
+  "additionalProperties": false,
+  "properties": { "codigo": { "type": "string", "pattern": "^R[A-Z2-9]{4}$" } }
+}

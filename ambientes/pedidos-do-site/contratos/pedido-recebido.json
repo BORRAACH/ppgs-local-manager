@@ -1,0 +1,11 @@
+{
+  "$comment": "O código nunca começa com R: é o que o separa do de uma reserva. Taxa null: o atendente vai confirmar, e ela está fora do total.",
+  "type": "object",
+  "required": ["codigo", "total", "taxa"],
+  "additionalProperties": false,
+  "properties": {
+    "codigo": { "type": "string", "pattern": "^[A-QS-Z2-9][A-Z2-9]{4}$" },
+    "total": { "type": "integer", "minimum": 0 },
+    "taxa": { "type": ["integer", "null"], "minimum": 0 }
+  }
+}

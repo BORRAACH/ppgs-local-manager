@@ -1,0 +1,131 @@
+# O cliente não manda CEP: só rua, número, bairro e cidade. Quem responde é o receptor, com o que o
+# PPGS System publicou.
+nome = "A taxa depende do bairro, e a pizzaria é quem responde"
+
+[[passo]]
+nome = "O site lê o cardápio"
+requisitar = "GET /api/loja"
+de = "ppgs-site"
+codigo = 200
+resposta_contem = '"menorTaxa": 600'
+guardar = { pizza = "/cardapio/pizzas/0/codigo", preco = "/cardapio/pizzas/0/precos/grande" }
+
+[[passo]]
+nome = "Bairro com taxa, escrito de outro jeito"
+requisitar = "POST /api/entrega"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{ "versao": 2, "endereco": { "logradouro": "Rua Teste", "numero": "10", "bairro": "VL. PERTO", "cidade": "Cidade Teste" } }
+'''
+codigo = 200
+resposta_contem = '"taxa": 600, "bairro": "Vila Perto"'
+
+[[passo]]
+nome = "Bairro que ninguém conhece"
+requisitar = "POST /api/entrega"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{ "versao": 2, "endereco": { "logradouro": "Rua Teste", "numero": "10", "bairro": "Vila Nova", "cidade": "Cidade Teste" } }
+'''
+codigo = 200
+resposta_contem = '"situacao": "confirmar"'
+
+[[passo]]
+nome = "Bairro em que nunca se entrega"
+requisitar = "POST /api/entrega"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{ "versao": 2, "endereco": { "logradouro": "Rua Teste", "numero": "10", "bairro": "Vila Longe", "cidade": "Cidade Teste" } }
+'''
+codigo = 200
+resposta_contem = '"situacao": "nao_entrega"'
+
+[[passo]]
+nome = "Sem a taxa no total, o cliente confirma o valor certo antes"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "0e8d5b0c1f7a4f0c9d2be6a1c3f5a701",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "entrega",
+  "endereco": { "logradouro": "Rua Teste", "numero": "10", "bairro": "Vila Perto", "cidade": "Cidade Teste" },
+  "pagamento": "pix",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": ${preco}
+}
+'''
+codigo = 409
+resposta_contem = '"erro": "total_mudou"'
+guardar = { total = "/total" }
+
+[[passo]]
+nome = "Com a taxa, o pedido entra"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "0e8d5b0c1f7a4f0c9d2be6a1c3f5a702",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "entrega",
+  "endereco": { "logradouro": "Rua Teste", "numero": "10", "bairro": "Vila Perto", "cidade": "Cidade Teste" },
+  "pagamento": "pix",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": ${total}
+}
+'''
+codigo = 201
+resposta_contem = '"taxa": 600'
+
+[[passo]]
+nome = "Sem taxa conhecida, ele entra para o atendente confirmar"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "0e8d5b0c1f7a4f0c9d2be6a1c3f5a703",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "entrega",
+  "endereco": { "logradouro": "Rua Teste", "numero": "10", "bairro": "Vila Nova", "cidade": "Cidade Teste" },
+  "pagamento": "pix",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": ${preco}
+}
+'''
+codigo = 201
+resposta_contem = '"taxa": null'
+
+[[passo]]
+nome = "Para onde nunca se entrega, não entra"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "0e8d5b0c1f7a4f0c9d2be6a1c3f5a704",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "entrega",
+  "endereco": { "logradouro": "Rua Teste", "numero": "10", "bairro": "Vila Longe", "cidade": "Cidade Teste" },
+  "pagamento": "pix",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": ${preco}
+}
+'''
+codigo = 409
+resposta_contem = '"erro": "fora_da_area"'
+
+[[passo]]
+nome = "O PPGS System tem os dois que entraram"
+executar = ["python", "-c", "import receptor.caixa as c; print(len(c.codigos('/dados/pedidos_web')))"]
+em = "ppgs-system"
+saida_contem = "2"

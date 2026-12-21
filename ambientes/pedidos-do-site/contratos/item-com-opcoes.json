@@ -1,0 +1,12 @@
+{
+  "$comment": "Um preço para cada tamanho da pizza ou pão do lanche.",
+  "type": "object",
+  "required": ["codigo", "nome", "descricao", "precos"],
+  "properties": {
+    "codigo": { "type": "string", "pattern": "^[a-z-]+/[a-z0-9-]+$" },
+    "nome": { "type": "string", "minLength": 1 },
+    "descricao": { "type": "string" },
+    "precos": { "type": "object" },
+    "precosTabela": { "type": "object" }
+  }
+}

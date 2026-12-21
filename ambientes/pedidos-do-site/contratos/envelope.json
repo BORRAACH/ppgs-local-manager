@@ -1,0 +1,10 @@
+{
+  "$comment": "O que todo envio tem: a versão, a chave que impede a mesma tentativa de virar duas, e o comprovante do Turnstile (vazio quando a verificação está desligada).",
+  "type": "object",
+  "required": ["versao", "chave"],
+  "properties": {
+    "versao": { "const": 2 },
+    "chave": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "verificacao": { "type": "string" }
+  }
+}

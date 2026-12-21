@@ -1,0 +1,13 @@
+{
+  "$comment": "Toda recusa diz o motivo por um nome que o site conhece (src/lib/envio.ts).",
+  "type": "object",
+  "required": ["erro"],
+  "properties": {
+    "erro": { "type": "string", "pattern": "^[a-z_]+$" },
+    "motivo": { "type": "string" },
+    "item": { "type": "string" },
+    "minimo": { "type": "integer", "minimum": 0 },
+    "taxa": { "type": ["integer", "null"], "minimum": 0 },
+    "total": { "type": "integer", "minimum": 0 }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "$comment": "Só o dia, a hora e quantas pessoas: quem escolhe a mesa é o atendente.",
+  "allOf": [{ "$ref": "envelope.json" }],
+  "required": ["cliente", "dia", "hora", "pessoas"],
+  "properties": {
+    "cliente": { "$ref": "cliente.json" },
+    "dia": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "hora": { "type": "string", "pattern": "^[0-9]{2}:[0-9]{2}$" },
+    "pessoas": { "type": "integer", "minimum": 1 },
+    "observacoes": { "type": "string" }
+  }
+}

@@ -1,0 +1,122 @@
+# São 5 envios por hora para cada telefone (receptor/aplicacao.py). Repetir um que já entrou não conta.
+nome = "Quem envia demais precisa esperar"
+
+[[passo]]
+nome = "Envio 1"
+requisitar = "POST /api/reservas"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "808c20cb5bb6e8424b3ca814b5125e9f",
+  "cliente": { "nome": "Bia Teste", "telefone": "(00) 90000-0002" },
+  "dia": "${amanha}",
+  "hora": "20:00",
+  "pessoas": 1
+}
+'''
+codigo = 201
+
+[[passo]]
+nome = "Envio 2"
+requisitar = "POST /api/reservas"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "7b9a564b1e4a1637ad486876c81bc711",
+  "cliente": { "nome": "Bia Teste", "telefone": "(00) 90000-0002" },
+  "dia": "${amanha}",
+  "hora": "20:00",
+  "pessoas": 2
+}
+'''
+codigo = 201
+
+[[passo]]
+nome = "Envio 3"
+requisitar = "POST /api/reservas"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "1b53bf0265704634d8d5e5811ef69758",
+  "cliente": { "nome": "Bia Teste", "telefone": "(00) 90000-0002" },
+  "dia": "${amanha}",
+  "hora": "20:00",
+  "pessoas": 3
+}
+'''
+codigo = 201
+
+[[passo]]
+nome = "Envio 4"
+requisitar = "POST /api/reservas"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "fb67b365075146d8315c0ab1e20b3627",
+  "cliente": { "nome": "Bia Teste", "telefone": "(00) 90000-0002" },
+  "dia": "${amanha}",
+  "hora": "20:00",
+  "pessoas": 4
+}
+'''
+codigo = 201
+
+[[passo]]
+nome = "Envio 5"
+requisitar = "POST /api/reservas"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "8a1a2ad627717b8e2d5e033ea22151d9",
+  "cliente": { "nome": "Bia Teste", "telefone": "(00) 90000-0002" },
+  "dia": "${amanha}",
+  "hora": "20:00",
+  "pessoas": 5
+}
+'''
+codigo = 201
+
+[[passo]]
+nome = "O sexto do mesmo telefone é recusado"
+requisitar = "POST /api/reservas"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "16401ddd86592f4e05d8455d7f39592b",
+  "cliente": { "nome": "Bia Teste", "telefone": "(00) 90000-0002" },
+  "dia": "${amanha}",
+  "hora": "20:00",
+  "pessoas": 6
+}
+'''
+codigo = 429
+resposta_contem = '"erro": "muitos_envios"'
+
+[[passo]]
+nome = "O primeiro, repetido, ainda responde"
+requisitar = "POST /api/reservas"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "http://localhost:5173" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "808c20cb5bb6e8424b3ca814b5125e9f",
+  "cliente": { "nome": "Bia Teste", "telefone": "(00) 90000-0002" },
+  "dia": "${amanha}",
+  "hora": "20:00",
+  "pessoas": 1
+}
+'''
+codigo = 200

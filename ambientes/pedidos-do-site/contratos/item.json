@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["codigo", "nome", "preco"],
+  "properties": {
+    "codigo": { "type": "string", "pattern": "^[a-z-]+/[a-z0-9-]+$" },
+    "nome": { "type": "string", "minLength": 1 },
+    "preco": { "type": "integer", "minimum": 0 }
+  }
+}

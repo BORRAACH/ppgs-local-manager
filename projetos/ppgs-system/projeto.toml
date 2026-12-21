@@ -24,7 +24,8 @@ ocultar = [
     ".venv",
     "Config/chave_malha.json",
     "Config/chave_local.bin",
-    "Config/servidor_web.json",
+    "Config/receptor.json",
+    "Config/loja_site.json",
 ]
 
 [execucao.ambiente]
@@ -63,7 +64,8 @@ ignorar = [
     "Config/estilo_impressao.json",
     "Config/impressora_fixada.json",
     "Config/localizacao_servidor.json",
-    "Config/servidor_web.json",
+    "Config/loja_site.json",
+    "Config/receptor.json",
 ]
 
 # O CLAUDE.md do PPGS-System pede o grafo atualizado no último commit de cada leva.

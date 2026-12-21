@@ -1,0 +1,55 @@
+nome = "Outra página não envia pelo celular do cliente"
+
+[[passo]]
+nome = "O site lê o cardápio"
+requisitar = "GET /api/loja"
+de = "ppgs-site"
+codigo = 200
+resposta_contem = '"recebendoPedidos": true'
+guardar = { pizza = "/cardapio/pizzas/0/codigo", preco = "/cardapio/pizzas/0/precos/grande" }
+
+[[passo]]
+nome = "Uma página de outro endereço tenta"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json", Origin = "https://outra-pagina.example" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "d23116514d245b68f2d1f4b863358a1e",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "retirada",
+  "pagamento": "pix",
+  "observacoes": "Sem cebola",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": ${preco}
+}
+'''
+codigo = 403
+resposta_contem = '"erro": "origem"'
+
+[[passo]]
+nome = "Um programa que não diz de onde vem tenta"
+requisitar = "POST /api/pedidos"
+de = "ppgs-site"
+cabecalhos = { Content-Type = "application/json" }
+corpo = '''
+{
+  "versao": 2,
+  "chave": "d23116514d245b68f2d1f4b863358a1e",
+  "cliente": { "nome": "Ana Teste", "telefone": "(00) 90000-0001" },
+  "tipo": "retirada",
+  "pagamento": "pix",
+  "observacoes": "Sem cebola",
+  "itens": [{ "codigo": "${pizza}", "opcao": "grande", "qtd": 1 }],
+  "totalVisto": ${preco}
+}
+'''
+codigo = 403
+resposta_contem = '"erro": "origem"'
+
+[[passo]]
+nome = "Nada entrou"
+executar = ["python", "-c", "import receptor.caixa as c; print(c.codigos('/dados/pedidos_web'))"]
+em = "ppgs-system"
+saida_contem = "[]"
