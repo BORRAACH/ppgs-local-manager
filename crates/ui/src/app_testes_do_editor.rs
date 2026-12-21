@@ -87,8 +87,8 @@ fn cada_aba_guarda_o_que_se_escreveu_e_fechar_uma_pede_confirmacao() {
     digitar(&mut janela, "+");
     assert!(texto(&janela).starts_with("um+import"), "o cursor começa no começo e, na volta, está onde ficou");
 
-    tecla(&mut janela, CTRL_SHIFT, Key::W);
-    assert!(janela.state().sessao.projeto_ativo().is_some(), "Ctrl+Shift+W não é Ctrl+W");
+    tecla(&mut janela, Modifiers::COMMAND, Key::W);
+    assert!(janela.state().sessao.projeto_ativo().is_some(), "com um arquivo na tela, o projeto fica");
     tecla(&mut janela, Modifiers::NONE, Key::Enter);
     assert!(matches!(janela.state().visao.dialogo, Some(Dialogo::FecharSemSalvar(_))), "Enter não confirma");
     clicar(&mut janela, "Fechar sem salvar");
@@ -96,10 +96,33 @@ fn cada_aba_guarda_o_que_se_escreveu_e_fechar_uma_pede_confirmacao() {
     assert!(texto(&janela).contains("dois"));
 
     // Fechar a aba do projeto não perde nada.
-    tecla(&mut janela, Modifiers::COMMAND, Key::W);
+    tecla(&mut janela, CTRL_SHIFT, Key::W);
+    assert!(janela.state().sessao.projeto_ativo().is_none());
     clicar(&mut janela, "Abrir projeto");
     assert!(texto(&janela).contains("dois"));
     assert!(!mundo.arquivos.texto("main.py").unwrap().contains("um"));
+}
+
+#[test]
+fn ctrl_w_fecha_um_arquivo_por_vez_e_so_sem_nenhum_na_tela_fecha_a_aba() {
+    let (_, mut janela) = no_editor();
+    abrir(&mut janela, "main", "main.py");
+    abrir(&mut janela, "salao controller", SALAO);
+    tecla(&mut janela, Modifiers::COMMAND, Key::W);
+    assert!(com_o_arquivo("main.py")(&janela.state().sessao), "só o que estava na frente fecha");
+    tecla(&mut janela, Modifiers::COMMAND, Key::W);
+    assert!(janela.state().sessao.editor_ativo().is_some_and(|e| e.ativo().is_none()));
+    tecla(&mut janela, Modifiers::COMMAND, Key::W);
+    assert!(janela.state().sessao.projeto_ativo().is_none());
+
+    // Fora do editor, o arquivo aberto não está na tela: é a aba que fecha.
+    clicar(&mut janela, "Abrir projeto");
+    abrir(&mut janela, "main", "main.py");
+    tecla(&mut janela, Modifiers::COMMAND, Key::G);
+    tecla(&mut janela, Modifiers::COMMAND, Key::W);
+    assert!(janela.state().sessao.projeto_ativo().is_none());
+    clicar(&mut janela, "Abrir projeto");
+    assert!(com_o_arquivo("main.py")(&janela.state().sessao), "o arquivo continua aberto");
 }
 
 #[test]

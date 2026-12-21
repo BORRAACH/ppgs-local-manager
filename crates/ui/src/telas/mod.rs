@@ -6,17 +6,19 @@ mod git;
 mod inicio;
 mod instancias;
 mod logs;
+mod testes;
+mod trafego;
 
 pub use editor::{Foco, Lateral, VisaoDoEditor};
 pub use git::VisaoDoGit;
 pub use logs::VisaoDoLog;
+pub use trafego::VisaoDoTrafego;
 
 use std::path::Path;
 
 use egui::{Margin, ScrollArea, Ui};
 
-use crate::app::{Cena, Modo, ModoDoProjeto};
-use crate::componentes::vazio;
+use crate::app::{Cena, Modo, ModoDoAmbiente, ModoDoProjeto};
 
 pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
     if cena.sessao.projeto_ativo().is_some() {
@@ -27,6 +29,14 @@ pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
         }
         return;
     }
+    if cena.sessao.ambiente_ativo().is_some() {
+        match cena.visao.modo_do_ambiente {
+            ModoDoAmbiente::Trafego => trafego::mostrar(ui, cena),
+            ModoDoAmbiente::Logs => trafego::mostrar_logs(ui, cena),
+            ModoDoAmbiente::Testes => rolavel(ui, "testes", |ui| testes::mostrar(ui, cena)),
+        }
+        return;
+    }
     if cena.sessao.ativo().is_none() {
         rolavel(ui, "inicio", |ui| inicio::mostrar(ui, cena));
         return;
@@ -34,13 +44,7 @@ pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
     match cena.visao.modo {
         Modo::Instancias => rolavel(ui, "instancias", |ui| instancias::mostrar(ui, cena)),
         Modo::Logs => logs::mostrar(ui, cena),
-        Modo::Testes => vazio(
-            ui,
-            "flask-conical",
-            "Testes: em breve",
-            "Aqui vão ficar os cenários: subir instâncias, rodar passos e conferir o resultado. \
-             O formato já está descrito em docs/cenarios.md.",
-        ),
+        Modo::Testes => rolavel(ui, "testes", |ui| testes::mostrar(ui, cena)),
     }
 }
 
@@ -70,4 +74,10 @@ fn nome_e_pasta(caminho: &Path) -> (String, String) {
 fn data(segundos: i64) -> String {
     let data = chrono::DateTime::from_timestamp(segundos, 0);
     data.map(|d| d.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string()).unwrap_or_default()
+}
+
+/// A hora local de um instante em microssegundos desde 1970.
+fn hora(microssegundos: u64) -> String {
+    let data = i64::try_from(microssegundos).ok().and_then(chrono::DateTime::from_timestamp_micros);
+    data.map(|d| d.with_timezone(&chrono::Local).format("%H:%M:%S").to_string()).unwrap_or_default()
 }

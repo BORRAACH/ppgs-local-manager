@@ -178,6 +178,19 @@ pub fn campo_de_senha(ui: &mut Ui, texto: &mut String, nome: &str) -> (Response,
     (resposta, enter)
 }
 
+/// Um campo de várias linhas, em que Enter pula de linha. Passando do dobro das linhas, rola.
+pub fn campo_longo(ui: &mut Ui, texto: &mut String, nome: &str, sugestao: &str, linhas: u8) {
+    let altura = f32::from(linhas) * 2.0 * ui.text_style_height(&egui::TextStyle::Monospace) + 16.0;
+    egui::ScrollArea::vertical().id_salt(nome).max_height(altura).show(ui, |ui| {
+        emoldurado(
+            ui,
+            egui::TextEdit::multiline(texto).code_editor().lock_focus(false).desired_rows(linhas.into()),
+            nome,
+            sugestao,
+        );
+    });
+}
+
 fn emoldurado(ui: &mut Ui, edicao: egui::TextEdit<'_>, nome: &str, sugestao: &str) -> (Response, bool) {
     let t = Tokens::de(ui.ctx());
     let moldura = moldura_de_campo(ui);
@@ -223,6 +236,16 @@ pub fn linha(ui: &mut Ui, dados: &Linha<'_>) -> Response {
     foco(ui, &resposta, RAIO);
     let info = || WidgetInfo::selected(Role::Button, dados.motivo.is_none(), dados.marcada, dados.texto);
     descrever(ui, resposta, info, None, dados.motivo)
+}
+
+/// Uma linha que mostra ou esconde as que vêm abaixo dela.
+pub fn linha_que_abre(ui: &mut Ui, icone: &str, cor: Color32, texto: &str, aberta: bool) -> Response {
+    let resposta = linha(ui, &Linha { icone, cor, texto, nota: "", marcada: false, motivo: None });
+    let seta = if aberta { "chevron-up" } else { "chevron-down" };
+    let centro = egui::pos2(resposta.rect.right() - 18.0, resposta.rect.center().y);
+    icones::pintar(ui, seta, centro, 16.0, Tokens::de(ui.ctx()).icone);
+    ui.ctx().accesskit_node_builder(resposta.id, |no| no.set_expanded(aberta));
+    resposta
 }
 
 /// Um arquivo em uma lista, com o nome em destaque e a pasta depois, discreta: é ela que
@@ -414,6 +437,32 @@ pub fn alerta(ui: &mut Ui, texto: &str) {
     });
 }
 
+/// Quanto de um trabalho já foi feito, de 0 a 1, com a etapa atual por extenso.
+pub fn progresso(ui: &mut Ui, fracao: f32, etapa: &str) {
+    const ALTURA: f32 = 8.0;
+    let t = Tokens::de(ui.ctx());
+    let fracao = fracao.clamp(0.0, 1.0);
+    let (rect, resposta) = ui.allocate_exact_size(vec2(ui.available_width(), ALTURA), Sense::hover());
+    let cheio = ui.ctx().animate_value_with_time(resposta.id, fracao, 0.2);
+    let raio = CornerRadius::same(4);
+    ui.painter().rect(rect, raio, t.pressionado, Stroke::new(1.0, t.texto_fraco), egui::StrokeKind::Inside);
+    let feito = egui::Rect::from_min_size(rect.min, vec2(rect.width() * cheio, ALTURA));
+    ui.painter().rect_filled(feito, raio, t.destaque);
+    let porcento = format!("{:.0}%", fracao * 100.0);
+    resposta.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, format!("{etapa}: {porcento}")));
+    ui.ctx().accesskit_node_builder(resposta.id, |no| {
+        no.set_numeric_value(f64::from(fracao * 100.0));
+        no.set_min_numeric_value(0.0);
+        no.set_max_numeric_value(100.0);
+    });
+    ui.horizontal(|ui| {
+        suave(ui, etapa);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(porcento).font(media(12.0)).color(t.texto_suave));
+        });
+    });
+}
+
 /// O título pequeno de uma seção.
 pub fn legenda(ui: &mut Ui, texto: &str) {
     let cor = Tokens::de(ui.ctx()).texto_fraco;
@@ -465,26 +514,30 @@ pub fn escolha<T: PartialEq + Copy>(ui: &mut Ui, valor: &mut T, opcoes: &[(T, &s
 pub fn escolha_com_motivo<T: PartialEq + Copy>(ui: &mut Ui, valor: &mut T, opcoes: &[(T, &str)], motivo: Option<&str>) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        for (opcao, texto) in opcoes {
-            let marcada = valor == opcao;
-            let t = Tokens::de(ui.ctx());
-            let cor = match (motivo, marcada) {
-                (Some(_), _) => t.texto_fraco,
-                (None, true) => t.destaque_texto,
-                (None, false) => t.texto_suave,
-            };
-            let galeria = ui.painter().layout_no_wrap((*texto).to_owned(), media(12.0), cor);
-            let (rect, resposta) = ui.allocate_exact_size(vec2(galeria.size().x + 18.0, 28.0), sentido(motivo));
-            let toque = Toque::acompanhar(ui, &resposta);
-            if motivo.is_none() || marcada {
-                toque.fundo(ui, rect, RAIO, marcada);
-            }
-            ui.painter().galley(rect.center() - galeria.size() / 2.0, galeria, cor);
-            foco(ui, &resposta, RAIO);
-            let info = || WidgetInfo::selected(Role::RadioButton, motivo.is_none(), marcada, *texto);
-            if descrever(ui, resposta, info, None, motivo).clicked() {
-                *valor = *opcao;
+        for (esta, texto) in opcoes {
+            if opcao(ui, valor == esta, texto, motivo).clicked() {
+                *valor = *esta;
             }
         }
     });
+}
+
+/// Uma das opções de uma escolha, para quando cada uma tem o próprio motivo.
+pub fn opcao(ui: &mut Ui, marcada: bool, texto: &str, motivo: Option<&str>) -> Response {
+    let t = Tokens::de(ui.ctx());
+    let cor = match (motivo, marcada) {
+        (Some(_), _) => t.texto_fraco,
+        (None, true) => t.destaque_texto,
+        (None, false) => t.texto_suave,
+    };
+    let galeria = ui.painter().layout_no_wrap(texto.to_owned(), media(12.0), cor);
+    let (rect, resposta) = ui.allocate_exact_size(vec2(galeria.size().x + 18.0, 28.0), sentido(motivo));
+    let toque = Toque::acompanhar(ui, &resposta);
+    if motivo.is_none() || marcada {
+        toque.fundo(ui, rect, RAIO, marcada);
+    }
+    ui.painter().galley(rect.center() - galeria.size() / 2.0, galeria, cor);
+    foco(ui, &resposta, RAIO);
+    let info = || WidgetInfo::selected(Role::RadioButton, motivo.is_none(), marcada, texto);
+    descrever(ui, resposta, info, None, motivo)
 }

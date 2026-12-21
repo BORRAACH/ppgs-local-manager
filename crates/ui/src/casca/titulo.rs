@@ -1,4 +1,4 @@
-//! A faixa de cima: início, uma aba por sandbox ou projeto aberto, a situação do Docker e o tema.
+//! A faixa de cima: início, uma aba por sandbox, projeto ou ambiente aberto, a situação do Docker e o tema.
 
 use egui::{Align, Align2, CornerRadius, Layout, Role, ScrollArea, Sense, Ui, WidgetInfo, pos2, vec2};
 use ppgs_aplicacao::{Aba, IdComando, Sessao, SituacaoDoMotor};
@@ -16,6 +16,9 @@ pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             tema(ui, cena);
             motor(ui, cena);
+            if cena.sessao.tem_atualizacao() {
+                cena.botao(ui, IdComando::AtualizarGerenciador, Estilo::Plano);
+            }
             if cena.visao.demonstracao {
                 selo(ui, "Demonstração: nada aqui é de verdade", Tokens::de(ui.ctx()).alerta);
             }
@@ -84,6 +87,11 @@ fn conteudo(sessao: &Sessao, aba: &Aba) -> Option<(String, String, Estado)> {
             let estado = sessao.local(id).map_or(Estado::Parada, |l| l.estado);
             let nome = &sessao.projeto(id)?.nome;
             Some((nome.clone(), format!("Projeto {nome}: {}", componentes::texto_do_projeto(estado)), estado))
+        }
+        Aba::Ambiente(id) => {
+            let estado = sessao.situacao_do_ambiente(id);
+            let nome = &sessao.ambiente(id)?.nome;
+            Some((nome.clone(), format!("Ambiente {nome}: {}", componentes::texto_do_projeto(estado)), estado))
         }
     }
 }

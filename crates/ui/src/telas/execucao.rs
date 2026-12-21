@@ -3,7 +3,7 @@
 
 use egui::{Frame, Margin, Ui};
 use ppgs_aplicacao::{FonteDeLog, IdComando, RegistroLocal};
-use ppgs_dominio::{Estado, OndeAbrir};
+use ppgs_dominio::{Estado, Identificador, OndeAbrir};
 
 use super::{data, logs};
 use crate::app::{Cena, Intencao};
@@ -13,7 +13,7 @@ use crate::tema::Tokens;
 pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
     let sessao = cena.sessao;
     let Some(projeto) = sessao.projeto_ativo() else { return };
-    if projeto.local.is_none() {
+    let Some(como) = &projeto.local else {
         vazio(
             ui,
             "monitor",
@@ -21,7 +21,7 @@ pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
             "Para rodá-lo na máquina, inclua uma seção [local] no projeto.toml; o README explica o formato.",
         );
         return;
-    }
+    };
     let local = sessao.local(&projeto.id);
     let atual = local.map_or(Estado::Parada, |l| l.estado);
     Frame::new().fill(Tokens::de(ui.ctx()).painel).inner_margin(Margin::symmetric(24, 16)).show(ui, |ui| {
@@ -40,6 +40,9 @@ pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
             } else {
                 cena.botao(ui, IdComando::PararLocal, Estilo::Principal);
                 cena.botao(ui, IdComando::ReiniciarLocal, Estilo::Contorno);
+            }
+            if como.porta.is_some() {
+                cena.botao(ui, IdComando::AbrirNoNavegador, Estilo::Contorno);
             }
         });
         ui.add_space(10.0);
@@ -70,6 +73,16 @@ fn situacao(registro: Option<&RegistroLocal>, atual: Estado) -> String {
 fn preferencias(ui: &mut Ui, cena: &mut Cena<'_>) {
     let Some(projeto) = cena.sessao.projeto_ativo() else { return };
     let escolhidas = cena.sessao.preferencias_do_projeto(&projeto.id);
+    // O que se abre no navegador não tem janela própria para levar a um workspace.
+    if projeto.local.as_ref().is_some_and(|l| l.porta.is_none()) {
+        onde_abrir(ui, cena, &projeto.id, escolhidas.ao_iniciar);
+    }
+    if caixa(ui, escolhidas.reinicio_automatico, "Reiniciar quando um arquivo do projeto mudar", None).clicked() {
+        cena.pedir(Intencao::Comando(IdComando::AlternarReinicio));
+    }
+}
+
+fn onde_abrir(ui: &mut Ui, cena: &mut Cena<'_>, projeto: &Identificador, escolhida: OndeAbrir) {
     legenda(ui, "Ao iniciar, abrir no");
     let opcoes = [
         (OndeAbrir::Perguntar, "Perguntar"),
@@ -77,12 +90,9 @@ fn preferencias(ui: &mut Ui, cena: &mut Cena<'_>) {
         (OndeAbrir::Atual, "Workspace atual"),
     ];
     let sem_janelas = (!cena.sessao.com_janelas()).then_some("Só funciona dentro do Hyprland, com o hyprctl");
-    let mut onde = escolhidas.ao_iniciar;
+    let mut onde = escolhida;
     escolha_com_motivo(ui, &mut onde, &opcoes, sem_janelas);
-    if onde != escolhidas.ao_iniciar {
-        cena.pedir(Intencao::PreferirArea(projeto.id.clone(), onde));
-    }
-    if caixa(ui, escolhidas.reinicio_automatico, "Reiniciar quando um arquivo do projeto mudar", None).clicked() {
-        cena.pedir(Intencao::Comando(IdComando::AlternarReinicio));
+    if onde != escolhida {
+        cena.pedir(Intencao::PreferirArea(projeto.clone(), onde));
     }
 }

@@ -39,9 +39,9 @@ pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
             caminho(ui, &pasta.display().to_string());
         }
 
-        let Some(projeto) = cena.sessao.projeto(&sandbox.projeto) else {
+        let Some(projeto) = cena.sessao.projeto(&instancia.projeto) else {
             secao(ui, "Projeto");
-            suave(ui, &format!("{} não está mais cadastrado.", sandbox.projeto));
+            suave(ui, &format!("{} não está mais cadastrado.", instancia.projeto));
             return;
         };
         let execucao = &projeto.execucao;
@@ -79,6 +79,10 @@ fn do_projeto(ui: &mut Ui, projeto: &Projeto) {
         suave(ui, "Roda aqui mesmo, com os dados de verdade desta pasta.");
         secao(ui, "Comando");
         caminho(ui, &local.comando.join(" "));
+        if let Some(endereco) = local.endereco() {
+            secao(ui, "Endereço");
+            caminho(ui, &endereco);
+        }
         if !local.ambiente.is_empty() {
             secao(ui, "Variáveis");
             for (nome, valor) in &local.ambiente {

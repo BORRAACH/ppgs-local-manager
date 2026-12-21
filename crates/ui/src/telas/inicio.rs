@@ -1,12 +1,13 @@
-//! O início: o que falta resolver, os projetos e os sandboxes que existem.
+//! O início: o que falta resolver, os projetos, os ambientes e os sandboxes que existem.
 
-use egui::{Align, Layout, RichText, Role, Sense, Ui, UiBuilder, WidgetInfo, vec2};
+use egui::{Align, Color32, Layout, RichText, Role, Sense, Ui, UiBuilder, WidgetInfo, vec2};
+use ppgs_aplicacao::catalogo::Matiz;
 use ppgs_aplicacao::{IdComando, SituacaoDoMotor};
-use ppgs_dominio::{Estado, Projeto, Sandbox};
+use ppgs_dominio::{Cenario, Estado, Projeto, Sandbox};
 
 use super::colunas;
 use crate::app::{Cena, Intencao};
-use crate::componentes::{Estilo, botao, cartao, estado_do_projeto, selo, suave, titulo};
+use crate::componentes::{Estilo, botao, cartao, estado_do_projeto, selo, suave, texto_do_projeto, titulo};
 use crate::icones;
 use crate::tema::{Tokens, Toque, foco, forte, media, mono};
 
@@ -25,12 +26,14 @@ pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
         ui.add_space(6.0);
         projetos(ui, cena);
     });
+    ambientes(ui, cena);
     ui.add_space(22.0);
     titulo(ui, "Sandboxes", 17.0);
     ui.add_space(4.0);
     let sessao = cena.sessao;
     let mut algum = false;
-    for sandbox in sessao.sandboxes() {
+    // O de um ambiente se abre pelo ambiente.
+    for sandbox in sessao.sandboxes().filter(|s| !sessao.do_ambiente(s)) {
         algum = true;
         linha(ui, cena, sandbox);
     }
@@ -68,7 +71,7 @@ fn projetos(ui: &mut Ui, cena: &mut Cena<'_>) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             icones::mostrar(ui, "circle-x", 16.0, cor);
-            ui.label(RichText::new("Projeto com defeito").font(media(13.0)).color(cor));
+            ui.label(RichText::new("Arquivo com defeito").font(media(13.0)).color(cor));
             ui.label(RichText::new(defeito.caminho.display().to_string()).font(mono(11.5)));
         });
         ui.add(egui::Label::new(&defeito.motivo).wrap().selectable(true));
@@ -81,7 +84,7 @@ fn um_projeto(ui: &mut Ui, cena: &mut Cena<'_>, projeto: &Projeto, largura: f32)
             ui.set_width(largura - 34.0);
             let t = Tokens::de(ui.ctx());
             ui.horizontal(|ui| {
-                icones::mostrar(ui, "package", 20.0, t.matiz(ppgs_aplicacao::catalogo::Matiz::Azul));
+                icones::mostrar(ui, "package", 20.0, t.matiz(Matiz::Azul));
                 ui.label(RichText::new(&projeto.nome).font(forte(14.0)));
             });
             suave(ui, &projeto.descricao);
@@ -123,26 +126,79 @@ fn linha(ui: &mut Ui, cena: &mut Cena<'_>, sandbox: &Sandbox) {
         (0, 1..) => t.sucesso,
         _ => t.texto_suave,
     };
+    let dados = LinhaDoInicio {
+        icone: ("boxes", t.matiz(Matiz::Verde)),
+        nome: sandbox.id.como_str(),
+        explicacao: match &sandbox.projeto {
+            _ if Cenario::e_palco(&sandbox.id) => "De um cenário de teste",
+            Some(projeto) => projeto.como_str(),
+            None => "De um ambiente que não está mais descrito",
+        },
+        situacao: (&situacao, cor),
+        selo: Some(sandbox.rede.rotulo()),
+    };
+    if linha_do_inicio(ui, &dados) {
+        cena.pedir(Intencao::Abrir(sandbox.id.clone()));
+    }
+}
+
+/// Os projetos que rodam juntos. A seção só existe quando há algum.
+fn ambientes(ui: &mut Ui, cena: &mut Cena<'_>) {
+    let sessao = cena.sessao;
+    if sessao.ambientes().is_empty() {
+        return;
+    }
+    ui.add_space(22.0);
+    titulo(ui, "Ambientes", 17.0);
+    ui.add_space(4.0);
+    let t = Tokens::de(ui.ctx());
+    for ambiente in sessao.ambientes() {
+        let estado = sessao.situacao_do_ambiente(&ambiente.id);
+        let dados = LinhaDoInicio {
+            icone: ("server", t.matiz(Matiz::Verde)),
+            nome: &ambiente.nome,
+            explicacao: &ambiente.descricao,
+            situacao: (&texto_do_projeto(estado), t.estado(estado)),
+            selo: None,
+        };
+        if linha_do_inicio(ui, &dados) {
+            cena.pedir(Intencao::AbrirAmbiente(ambiente.id.clone()));
+        }
+    }
+}
+
+struct LinhaDoInicio<'a> {
+    icone: (&'a str, Color32),
+    nome: &'a str,
+    explicacao: &'a str,
+    situacao: (&'a str, Color32),
+    selo: Option<&'a str>,
+}
+
+/// Uma linha inteira que abre algo; devolve se foi clicada.
+fn linha_do_inicio(ui: &mut Ui, dados: &LinhaDoInicio<'_>) -> bool {
+    let t = Tokens::de(ui.ctx());
+    let (situacao, cor) = dados.situacao;
     let (rect, resposta) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     Toque::acompanhar(ui, &resposta).fundo(ui, rect, 8, false);
     foco(ui, &resposta, 8);
-    resposta.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Abrir {}: {situacao}", sandbox.id)));
+    resposta.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Abrir {}: {situacao}", dados.nome)));
     let area = UiBuilder::new().max_rect(rect.shrink2(vec2(12.0, 6.0))).layout(Layout::left_to_right(Align::Center));
     ui.scope_builder(area, |ui| {
         ui.style_mut().interaction.selectable_labels = false;
-        icones::mostrar(ui, "boxes", 22.0, t.matiz(ppgs_aplicacao::catalogo::Matiz::Verde));
+        icones::mostrar(ui, dados.icone.0, 22.0, dados.icone.1);
         ui.add_space(4.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(RichText::new(sandbox.id.como_str()).font(media(13.5)));
-            ui.label(RichText::new(sandbox.projeto.como_str()).small().color(t.texto_suave));
+            ui.label(RichText::new(dados.nome).font(media(13.5)));
+            ui.label(RichText::new(dados.explicacao).small().color(t.texto_suave));
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(&situacao).color(cor));
-            selo(ui, sandbox.rede.rotulo(), t.texto_suave);
+            ui.label(RichText::new(situacao).color(cor));
+            if let Some(texto) = dados.selo {
+                selo(ui, texto, t.texto_suave);
+            }
         });
     });
-    if resposta.clicked() {
-        cena.pedir(Intencao::Abrir(sandbox.id.clone()));
-    }
+    resposta.clicked()
 }

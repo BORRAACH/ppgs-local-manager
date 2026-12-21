@@ -4,15 +4,16 @@
 
 use std::path::Path;
 
-use egui::{Align, Context, Frame, Id, Key, Layout, Margin, Modal, ModalResponse, Modifiers, RichText, Ui};
+use egui::{Align, Context, Frame, Id, Key, Layout, Margin, Modal, ModalResponse, Modifiers, RichText, ScrollArea, Ui};
 use ppgs_aplicacao::catalogo::Matiz;
-use ppgs_aplicacao::{PedidoDeSenha, Senha, Sessao};
+use ppgs_aplicacao::trafego::entre;
+use ppgs_aplicacao::{Atualizacao, PedidoDeSenha, Senha, Sessao};
 use ppgs_dominio::{AreaDeTrabalho, Identificador, MAX_INSTANCIAS, OndeAbrir, OperacaoGit, PedidoDeSandbox, Rede};
 
-use crate::app::{Cena, Dialogo, Intencao};
+use crate::app::{Cena, Dialogo, Intencao, RequisicaoEditada};
 use crate::componentes::{
-    Estilo, Linha, alerta, botao, botao_de_icone, caixa, caminho, campo, campo_de_senha, escolha, legenda, linha,
-    suave, titulo,
+    Estilo, Linha, alerta, botao, botao_de_icone, caixa, caminho, campo, campo_de_senha, campo_longo, escolha, legenda,
+    linha, progresso, suave, titulo,
 };
 use crate::tema::{RAIO_CARTAO, Tokens, forte};
 
@@ -40,8 +41,14 @@ pub fn mostrar(ctx: &Context, cena: &mut Cena<'_>) {
         Dialogo::IrParaLinha(linha) => ir_para_linha(ui, cena.sessao, linha),
         Dialogo::FecharSemSalvar(arquivo) => fechar_sem_salvar(ui, arquivo),
         Dialogo::SairSemSalvar => sair_sem_salvar(ui, cena.sessao),
+        Dialogo::ApagarTrafego => apagar_trafego(ui, cena.sessao),
+        Dialogo::Requisicao(editada) => requisicao(ui, cena.sessao, editada),
+        Dialogo::CriarTeste { nome, troca } => criar_teste(ui, cena.sessao, nome, *troca),
+        Dialogo::Atualizar => atualizar(ui, cena.sessao),
     });
-    let fechou = janela.should_close();
+    // No meio de uma atualização, só o botão desiste dela: um clique fora não.
+    let preso = matches!(dialogo, Dialogo::Atualizar) && cena.sessao.atualizando();
+    let fechou = janela.should_close() && !preso;
     match janela.inner {
         Saida::Pedir(intencao) => cena.pedir(intencao),
         Saida::Continuar if !fechou => cena.visao.dialogo = Some(dialogo),
@@ -152,6 +159,74 @@ fn remover(ui: &mut Ui, sessao: &Sessao, id: &Identificador) -> Saida {
     alerta(ui, "Não dá para desfazer.");
     ui.add_space(16.0);
     rodape(ui, "Remover", Estilo::Perigo, Enter::Ignorado, None, || Intencao::ConfirmarRemocao)
+}
+
+fn apagar_trafego(ui: &mut Ui, sessao: &Sessao) -> Saida {
+    let Some(ambiente) = sessao.ambiente_ativo() else { return Saida::Cancelar };
+    titulo(ui, "Apagar o tráfego gravado?", 18.0);
+    let nome = &ambiente.nome;
+    suave(ui, &format!("Some a lista de requisições e de pedidos de {nome}. Os dados dos programas não são tocados."));
+    ui.add_space(6.0);
+    alerta(ui, "Não dá para desfazer.");
+    ui.add_space(16.0);
+    rodape(ui, "Apagar", Estilo::Perigo, Enter::Ignorado, None, || Intencao::ApagarTrafegoConfirmado)
+}
+
+fn requisicao(ui: &mut Ui, sessao: &Sessao, editada: &mut RequisicaoEditada) -> Saida {
+    let Some(ambiente) = sessao.ambiente_ativo() else { return Saida::Cancelar };
+    titulo(ui, "Enviar requisição", 18.0);
+    suave(ui, "O gerenciador a faz no lugar do programa. Ela aparece no Tráfego como as outras.");
+    ui.add_space(8.0);
+    let pedido = &mut editada.requisicao;
+    legenda(ui, "De quem para quem");
+    let atual = ambiente.ligacao(&pedido.de, pedido.para.as_ref()).ok().map(|l| (&l.de, &l.para));
+    let nomes: Vec<_> = ambiente.ligacoes.iter().map(|l| ((&l.de, &l.para), entre(&l.de, &l.para))).collect();
+    let opcoes: Vec<_> = nomes.iter().map(|(ligacao, nome)| (Some(*ligacao), nome.as_str())).collect();
+    let mut escolhida = atual;
+    escolha(ui, &mut escolhida, &opcoes);
+    if let Some((de, para)) = escolhida.filter(|_| escolhida != atual) {
+        (pedido.de, pedido.para) = (de.clone(), Some(para.clone()));
+    }
+    ui.add_space(6.0);
+    legenda(ui, "Método e caminho");
+    ui.horizontal(|ui| {
+        ui.scope(|ui| {
+            ui.set_max_width(90.0);
+            campo(ui, &mut pedido.metodo, "Método", "POST");
+        });
+        campo(ui, &mut pedido.caminho, "Caminho", "/api/pedidos");
+    });
+    ui.add_space(6.0);
+    legenda(ui, "Cabeçalhos, um por linha");
+    campo_longo(ui, &mut editada.cabecalhos, "Cabeçalhos", "Content-Type: application/json", 2);
+    suave(ui, "${segredo} vira a senha entre os programas.");
+    ui.add_space(6.0);
+    legenda(ui, "Conteúdo");
+    campo_longo(ui, &mut pedido.corpo, "Conteúdo", "Vazio", 6);
+    ui.add_space(12.0);
+    let pronta = editada.pronta();
+    let motivo = match &pronta {
+        Ok(pronta) => sessao.motivo_para_nao_enviar(pronta),
+        Err(motivo) => Some(motivo.clone()),
+    };
+    let enviar = || pronta.map_or_else(Intencao::Avisar, Intencao::Enviar);
+    rodape(ui, "Enviar", Estilo::Principal, Enter::Confirma, motivo.as_deref(), enviar)
+}
+
+fn criar_teste(ui: &mut Ui, sessao: &Sessao, nome: &mut String, troca: u64) -> Saida {
+    titulo(ui, "Criar teste desta requisição", 18.0);
+    suave(
+        ui,
+        "O teste repete a requisição em um ambiente novo, com os dados com que ele começa, e espera o mesmo código.",
+    );
+    ui.add_space(8.0);
+    let enter = um_texto(ui, nome, "Nome do teste", "ex.: Pedido sem endereço é recusado");
+    ui.add_space(6.0);
+    suave(ui, "Vira um arquivo ao lado do ambiente. Outros passos se escrevem nele, como em docs/cenarios.md.");
+    ui.add_space(14.0);
+    let motivo = sessao.motivo_para_nao_criar_teste(nome, troca);
+    let criar = || Intencao::CriarTeste { nome: nome.clone(), troca };
+    rodape(ui, "Criar teste", Estilo::Principal, enter, motivo.as_deref(), criar)
 }
 
 /// O projeto já rodou aqui antes: abrir a janela onde ela estava ou onde se está?
@@ -308,6 +383,62 @@ fn sair_sem_salvar(ui: &mut Ui, sessao: &Sessao) -> Saida {
     rodape(ui, "Sair sem salvar", Estilo::Perigo, Enter::Ignorado, None, || Intencao::SairSemSalvar)
 }
 
+/// A mesma janela oferece, acompanha e explica a falha. Quando a versão nova está no lugar,
+/// o gerenciador fecha e reabre sozinho.
+fn atualizar(ui: &mut Ui, sessao: &Sessao) -> Saida {
+    match sessao.atualizacao() {
+        Atualizacao::EmDia | Atualizacao::Indisponivel(_) => Saida::Cancelar,
+        Atualizacao::Disponivel(_) => {
+            titulo(ui, "Atualizar o gerenciador?", 18.0);
+            suave(ui, "O código dele mudou desde a versão que está aberta.");
+            ui.add_space(4.0);
+            suave(ui, "Ao terminar, o gerenciador fecha e abre de novo, já atualizado. O que está rodando continua.");
+            ui.add_space(16.0);
+            let motivo = sessao.motivo_para_nao_reabrir();
+            rodape_com(
+                ui,
+                "Depois",
+                "Atualizar e reiniciar",
+                Estilo::Principal,
+                Enter::Confirma,
+                motivo.as_deref(),
+                || Intencao::InstalarAtualizacao,
+            )
+        }
+        Atualizacao::EmAndamento { avanco, .. } => {
+            titulo(ui, "Atualizando o gerenciador", 18.0);
+            suave(ui, "Ele fecha e abre de novo ao terminar.");
+            ui.add_space(12.0);
+            progresso(ui, avanco.fracao, &avanco.etapa);
+            ui.add_space(16.0);
+            let cancelar = |ui: &mut Ui| botao(ui, None, "Cancelar", Estilo::Contorno, None).clicked();
+            if ui.with_layout(Layout::right_to_left(Align::Center), cancelar).inner {
+                Saida::Pedir(Intencao::DesistirDaAtualizacao)
+            } else {
+                Saida::Continuar
+            }
+        }
+        Atualizacao::Instalada => {
+            titulo(ui, "Atualizando o gerenciador", 18.0);
+            suave(ui, "A versão nova está pronta.");
+            ui.add_space(12.0);
+            progresso(ui, 1.0, sessao.motivo_para_nao_reabrir().as_deref().unwrap_or("Reiniciando"));
+            Saida::Continuar
+        }
+        Atualizacao::Falhou { erro, .. } => {
+            titulo(ui, "Não foi possível atualizar", 18.0);
+            alerta(ui, "A versão aberta continua valendo. Resolva o erro abaixo e tente de novo.");
+            ui.add_space(8.0);
+            ScrollArea::vertical().id_salt("erro-da-atualizacao").max_height(220.0).show(ui, |ui| caminho(ui, erro));
+            ui.add_space(16.0);
+            let motivo = sessao.motivo_para_nao_reabrir();
+            rodape_com(ui, "Fechar", "Tentar de novo", Estilo::Principal, Enter::Ignorado, motivo.as_deref(), || {
+                Intencao::InstalarAtualizacao
+            })
+        }
+    }
+}
+
 /// O campo principal de um diálogo, já com o cursor. Diz se Enter o confirmou.
 fn um_texto(ui: &mut Ui, texto: &mut String, nome: &str, sugestao: &str) -> Enter {
     let (resposta, enter) = campo(ui, texto, nome, sugestao);
@@ -343,11 +474,24 @@ fn rodape(
     motivo: Option<&str>,
     intencao: impl FnOnce() -> Intencao,
 ) -> Saida {
+    rodape_com(ui, "Cancelar", acao, estilo, enter, motivo, intencao)
+}
+
+/// O rodapé com outro nome para o botão que não faz nada.
+fn rodape_com(
+    ui: &mut Ui,
+    desistir: &str,
+    acao: &str,
+    estilo: Estilo,
+    enter: Enter,
+    motivo: Option<&str>,
+    intencao: impl FnOnce() -> Intencao,
+) -> Saida {
     let enter = enter == Enter::Apertado || (enter == Enter::Confirma && enter_sem_foco(ui));
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if botao(ui, None, acao, estilo, motivo).clicked() || (enter && motivo.is_none()) {
             Saida::Pedir(intencao())
-        } else if botao(ui, None, "Cancelar", Estilo::Contorno, None).clicked() {
+        } else if botao(ui, None, desistir, Estilo::Contorno, None).clicked() {
             Saida::Cancelar
         } else {
             Saida::Continuar

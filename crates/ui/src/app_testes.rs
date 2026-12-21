@@ -1,22 +1,30 @@
 //! A interface inteira sobre um computador falso, usada como uma pessoa usaria: pelo
 //! teclado e pelos nomes acessíveis dos controles.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ppgs_aplicacao::falsos::{ArquivosFalsos, GitFalso, MaquinaFalsa, PreferenciasNaMemoria, area};
+use ppgs_aplicacao::falsos::{
+    AmbientesFalsos, ArquivosFalsos, AtualizadorFalso, CenariosFalsos, GitFalso, MaquinaFalsa, PreferenciasNaMemoria,
+    area,
+};
 use ppgs_aplicacao::motor_falso::{Falha, MotorFalso};
 use ppgs_aplicacao::{FonteDeLog, ProjetoComDefeito, RepositorioDeProjetos, SituacaoDoMotor};
 use ppgs_dominio::{AntesDoCommit, Estado, Execucao, ExecucaoLocal, Imagem, Limites, Observacao, Sandbox};
 
 use super::*;
 
+#[path = "app_testes_do_ambiente.rs"]
+mod ambiente;
 #[path = "app_testes_do_editor.rs"]
 mod editor;
 
-struct Projetos;
+struct Projetos {
+    porta: Option<u16>,
+}
 impl RepositorioDeProjetos for Projetos {
     fn listar(&self) -> Vec<Result<Projeto, ProjetoComDefeito>> {
         vec![Ok(Projeto {
@@ -36,6 +44,7 @@ impl RepositorioDeProjetos for Projetos {
             local: Some(ExecucaoLocal {
                 comando: vec![".venv/bin/python".into(), "-u".into(), "main.py".into()],
                 ambiente: BTreeMap::new(),
+                porta: self.porta,
                 observar: Observacao {
                     extensoes: vec!["py".into(), "qml".into(), "json".into()],
                     ignorar: vec![".git".into(), ".venv".into(), "pedidos".into()],
@@ -59,27 +68,54 @@ struct Mundo {
     git: GitFalso,
     arquivos: ArquivosFalsos,
     preferencias: PreferenciasNaMemoria,
+    atualizador: AtualizadorFalso,
+    ambientes: AmbientesFalsos,
+    reabrir: Arc<AtomicBool>,
+    /// Onde o projeto atende no navegador, se não tiver janela própria.
+    porta: Option<u16>,
+}
+
+thread_local! {
+    /// O que se pediu ao sistema para abrir.
+    static ABERTOS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 impl Mundo {
     fn novo(motor: Arc<MotorFalso>, tema: Tema) -> Self {
         let preferencias = PreferenciasNaMemoria::com(Preferencias { tema, ..Default::default() });
         let arquivos = ArquivosFalsos::demonstracao();
-        Self { motor, maquina: MaquinaFalsa::nova(), git: GitFalso::novo(), arquivos, preferencias }
+        Self {
+            motor,
+            maquina: MaquinaFalsa::nova(),
+            git: GitFalso::novo(),
+            arquivos,
+            preferencias,
+            atualizador: AtualizadorFalso::default(),
+            ambientes: AmbientesFalsos::default(),
+            reabrir: Arc::default(),
+            porta: None,
+        }
     }
 
     fn abrir(&self) -> Janela {
         let dependencias = Dependencias {
             portas: Portas {
                 motor: Arc::clone(&self.motor) as Arc<dyn MotorDeSandbox>,
-                projetos: Arc::new(Projetos),
+                projetos: Arc::new(Projetos { porta: self.porta }),
                 processos: Arc::new(self.maquina.clone()),
                 janelas: Arc::new(self.maquina.clone()),
                 repositorios: Arc::new(self.git.clone()),
                 arquivos: Arc::new(self.arquivos.clone()),
+                atualizador: Arc::new(self.atualizador.clone()),
+                ambientes: Arc::new(self.ambientes.clone()),
+                cenarios: Arc::new(CenariosFalsos::demonstracao()),
             },
             preferencias: Box::new(self.preferencias.clone()),
-            abrir: |_| Ok(()),
+            abrir: |alvo| {
+                ABERTOS.with_borrow_mut(|a| a.push(alvo.to_string_lossy().into_owned()));
+                Ok(())
+            },
+            reabrir: Arc::clone(&self.reabrir),
             demonstracao: false,
         };
         let mut janela = Harness::builder()
@@ -280,6 +316,22 @@ fn trocar_o_tema_vale_na_hora_e_fica_guardado() {
 }
 
 #[test]
+fn um_site_se_abre_no_navegador_e_nao_fala_em_workspace() {
+    let mut mundo = Mundo::novo(Arc::new(MotorFalso::novo()), Tema::Claro);
+    mundo.porta = Some(5173);
+    let mut janela = mundo.abrir_projeto();
+    assert!(janela.query_by_label("Ao iniciar, abrir no").is_none());
+    let botao = janela.get_all_by_label("Abrir no navegador").last().unwrap();
+    assert!(botao.accesskit_node().is_disabled());
+    assert_eq!(botao.accesskit_node().data().description(), Some("Inicie o projeto primeiro"));
+
+    clicar(&mut janela, "Iniciar projeto");
+    esperar(&mut janela, "o início", no_estado(Estado::Executando));
+    clicar(&mut janela, "Abrir no navegador");
+    assert_eq!(ABERTOS.take(), ["http://localhost:5173"]);
+}
+
+#[test]
 fn ao_iniciar_de_novo_pergunta_onde_abrir_e_a_resposta_so_vale_desta_vez() {
     let mundo = Mundo::novo(Arc::new(MotorFalso::novo()), Tema::Claro);
     let mut janela = mundo.abrir_projeto();
@@ -373,6 +425,29 @@ fn um_arquivo_alterado_reinicia_e_desmarcar_a_caixa_desliga_isso() {
         std::thread::sleep(Duration::from_millis(3));
     }
     assert_eq!(maquina.inicios(), antes);
+}
+
+#[test]
+fn as_acoes_do_git_so_aparecem_ao_clicar_no_git() {
+    let mundo = Mundo::novo(Arc::new(MotorFalso::novo()), Tema::Claro);
+    let mut janela = mundo.abrir_projeto();
+    let aberto = |janela: &Janela| janela.get_all_by_label("Git").last().unwrap().accesskit_node().data().is_expanded();
+    assert_eq!(aberto(&janela), Some(false));
+    assert!(janela.query_by_label("Guardar alterações…").is_none());
+    assert!(janela.query_by_label("Salvar arquivo").is_some(), "os outros grupos continuam à vista");
+
+    clicar(&mut janela, "Git");
+    assert_eq!(aberto(&janela), Some(true));
+    clicar(&mut janela, "Nova branch…");
+    assert!(matches!(janela.state().visao.dialogo, Some(Dialogo::NovaBranch(_))));
+    tecla(&mut janela, Modifiers::NONE, Key::Escape);
+
+    // Também pelo teclado.
+    janela.get_all_by_label("Git").last().unwrap().focus();
+    janela.run_steps(2);
+    tecla(&mut janela, Modifiers::NONE, Key::Enter);
+    assert_eq!(aberto(&janela), Some(false));
+    assert!(janela.query_by_label("Guardar alterações…").is_none());
 }
 
 #[test]
@@ -493,6 +568,97 @@ fn esc_no_pedido_de_senha_desiste_so_daquela_operacao() {
     esperar(&mut janela, "o pedido de novo", |s| s.pedido_de_senha().is_some());
 }
 
+/// O gerenciador aberto com uma versão nova esperando, já com o convite na tela.
+fn com_versao_nova(tema: Tema) -> (Mundo, Janela) {
+    let mundo = Mundo::novo(Arc::new(MotorFalso::novo()), tema);
+    mundo.atualizador.publicar("v2");
+    let mut janela = mundo.abrir();
+    esperar(&mut janela, "a versão nova", Sessao::tem_atualizacao);
+    assert!(janela.query_by_label("Atualizar o gerenciador?").is_some(), "o convite aparece sozinho");
+    (mundo, janela)
+}
+
+/// Se a janela pediu para fechar no último quadro.
+fn fechando(janela: &Janela) -> bool {
+    let saida = janela.output().viewport_output.get(&egui::ViewportId::ROOT);
+    saida.is_some_and(|v| v.commands.contains(&egui::ViewportCommand::Close))
+}
+
+#[test]
+fn aceitar_a_atualizacao_mostra_o_progresso_na_mesma_janela_e_reabre() {
+    let (mundo, mut janela) = com_versao_nova(Tema::Claro);
+    mundo.atualizador.segurar(true);
+    clicar(&mut janela, "Atualizar e reiniciar");
+    esperar(
+        &mut janela,
+        "o progresso",
+        |s| matches!(s.atualizacao(), Atualizacao::EmAndamento { avanco, .. } if avanco.fracao > 0.0),
+    );
+    let barra = janela.get_by_label("Compilando ppgs-ui: 40%");
+    assert_eq!(barra.accesskit_node().data().numeric_value().map(f64::round), Some(40.0));
+    tecla(&mut janela, Modifiers::NONE, Key::Escape);
+    assert!(janela.query_by_label("Compilando ppgs-ui: 40%").is_some(), "Esc não esconde o que está em curso");
+    assert!(!mundo.reabrir.load(Ordering::Acquire));
+
+    mundo.atualizador.segurar(false);
+    let limite = Instant::now() + Duration::from_secs(20);
+    while !fechando(&janela) {
+        assert!(Instant::now() < limite, "a janela nunca fechou");
+        janela.step();
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    assert!(mundo.reabrir.load(Ordering::Acquire), "quem abriu a janela precisa abrir a versão nova");
+}
+
+#[test]
+fn deixar_a_atualizacao_para_depois_mantem_um_botao_e_nao_pergunta_de_novo() {
+    let (mundo, mut janela) = com_versao_nova(Tema::Claro);
+    clicar(&mut janela, "Depois");
+    mundo.atualizador.publicar("v3");
+    tecla(&mut janela, Modifiers::NONE, Key::F5);
+    esperar(&mut janela, "a outra versão", |s| *s.atualizacao() == Atualizacao::Disponivel("v3".into()));
+    assert!(janela.state().visao.dialogo.is_none());
+    clicar(&mut janela, "Atualizar o gerenciador…");
+    assert!(janela.query_by_label("Atualizar o gerenciador?").is_some());
+
+    mundo.atualizador.segurar(true);
+    clicar(&mut janela, "Atualizar e reiniciar");
+    clicar(&mut janela, "Cancelar");
+    assert!(janela.state().visao.dialogo.is_none());
+    assert_eq!(mundo.atualizador.instaladas(), 0);
+    assert!(janela.query_by_label("Atualizar o gerenciador…").is_some(), "dá para mudar de ideia");
+}
+
+#[test]
+fn se_a_atualizacao_falhar_a_janela_diz_por_que_e_deixa_tentar_de_novo() {
+    let (mundo, mut janela) = com_versao_nova(Tema::Claro);
+    mundo.atualizador.falhar(Some("error: falta um ;"));
+    clicar(&mut janela, "Atualizar e reiniciar");
+    esperar(&mut janela, "a falha", |s| matches!(s.atualizacao(), Atualizacao::Falhou { .. }));
+    assert!(janela.query_by_label("Não foi possível atualizar").is_some());
+    assert!(janela.query_all_by_label_contains("falta um ;").next().is_some());
+    assert!(!mundo.reabrir.load(Ordering::Acquire), "a versão aberta continua");
+    mundo.atualizador.falhar(None);
+    clicar(&mut janela, "Tentar de novo");
+    esperar(&mut janela, "a instalação", Sessao::pode_reabrir);
+}
+
+#[test]
+fn o_convite_para_atualizar_espera_quem_esta_escrevendo() {
+    let mundo = Mundo::novo(Arc::new(MotorFalso::novo()), Tema::Claro);
+    let mut janela = mundo.abrir();
+    tecla(&mut janela, Modifiers::COMMAND, Key::K);
+    digitar(&mut janela, "ver");
+    mundo.atualizador.publicar("v2");
+    let efeitos = janela.state().sessao.procurar_atualizacao();
+    janela.state().realizar(efeitos);
+    esperar(&mut janela, "a versão nova", Sessao::tem_atualizacao);
+    assert!(janela.state().visao.dialogo.is_none());
+    tecla(&mut janela, Modifiers::NONE, Key::Escape);
+    janela.run_steps(3);
+    assert!(janela.query_by_label("Atualizar o gerenciador?").is_some());
+}
+
 /// Arrasta por cima de um texto, aperta Ctrl+C e devolve o que foi copiado.
 fn copiar_arrastando(janela: &mut Janela, trecho: &str) -> Option<String> {
     let area = janela.get_all_by_label_contains(trecho).last().unwrap().rect();
@@ -599,6 +765,9 @@ fn capturas() {
         esperar(&mut janela, "o início", no_estado(Estado::Executando));
         mundo.maquina.escrever("[startup] tempo total até a janela: 1840ms");
         fotografar(&mut janela, &format!("execucao-{sufixo}"));
+        clicar(&mut janela, "Git");
+        fotografar(&mut janela, &format!("acoes-do-git-{sufixo}"));
+        clicar(&mut janela, "Git");
         tecla(&mut janela, Modifiers::COMMAND, Key::G);
         clicar(&mut janela, "qml/pages/salao/Salao.qml: modificado");
         esperar(&mut janela, "a diferença", |s| {
@@ -622,7 +791,23 @@ fn capturas() {
         digitar(&mut janela, "outra senha");
         fotografar(&mut janela, &format!("senha-{sufixo}"));
     }
+    for (tema, sufixo) in [(Tema::Claro, "claro"), (Tema::Escuro, "escuro")] {
+        let (mundo, mut janela) = com_versao_nova(tema);
+        fotografar(&mut janela, &format!("atualizar-{sufixo}"));
+        mundo.atualizador.segurar(true);
+        clicar(&mut janela, "Atualizar e reiniciar");
+        fotografar(&mut janela, &format!("atualizando-{sufixo}"));
+        let erro = "error[E0425]: cannot find value `cena` in this scope\n  --> crates/ui/src/app.rs:42:9\n   |\n\
+                    42 |         cena.pedir();\n   |         ^^^^ not found in this scope";
+        mundo.atualizador.falhar(Some(erro));
+        mundo.atualizador.segurar(false);
+        esperar(&mut janela, "a falha", |s| matches!(s.atualizacao(), Atualizacao::Falhou { .. }));
+        fotografar(&mut janela, &format!("atualizacao-falhou-{sufixo}"));
+        clicar(&mut janela, "Fechar");
+        fotografar(&mut janela, &format!("atualizacao-depois-{sufixo}"));
+    }
     editor::capturas(&fotografar);
+    ambiente::capturas(&fotografar);
     let motor = Arc::new(MotorFalso::novo());
     motor.falhar_em(Falha::Verificar);
     let mut sem_docker = janela(&motor, Tema::Claro);

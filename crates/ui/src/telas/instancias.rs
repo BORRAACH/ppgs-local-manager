@@ -2,7 +2,7 @@
 
 use egui::{Align, Layout, RichText, Role, Sense, Ui, UiBuilder, WidgetInfo, vec2};
 use ppgs_aplicacao::IdComando;
-use ppgs_dominio::{Estado, Instancia, Sandbox};
+use ppgs_dominio::{Cenario, Estado, Instancia, Sandbox};
 
 use super::{colunas, inicio::contagem};
 use crate::app::{Cena, Intencao};
@@ -18,7 +18,11 @@ pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
         let cor = if sandbox.rede == ppgs_dominio::Rede::Isolada { t.texto_suave } else { t.alerta };
         selo(ui, &format!("Rede: {}", sandbox.rede.rotulo().to_lowercase()), cor);
     });
-    let projeto = cena.sessao.projeto(&sandbox.projeto).map_or(sandbox.projeto.como_str(), |p| p.nome.as_str());
+    let projeto = match &sandbox.projeto {
+        _ if Cenario::e_palco(&sandbox.id) => "De um cenário de teste",
+        Some(id) => cena.sessao.projeto(id).map_or(id.como_str(), |p| p.nome.as_str()),
+        None => "De um ambiente",
+    };
     suave(ui, &format!("{projeto} · {}", contagem(sandbox)));
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {

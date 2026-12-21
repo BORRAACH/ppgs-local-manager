@@ -1,11 +1,11 @@
-//! A segunda barra: os modos do sandbox ou do projeto aberto, a busca e os detalhes.
+//! A segunda barra: os modos do sandbox, do projeto ou do ambiente aberto, a busca e os detalhes.
 
 use egui::{Align, Layout, Role, Sense, Stroke, Ui, WidgetInfo, vec2};
 use ppgs_aplicacao::IdComando;
 
 use super::com_detalhes;
 use super::titulo::caixa_de_busca;
-use crate::app::{Cena, Intencao, Modo, ModoDoProjeto};
+use crate::app::{Cena, Intencao, Modo, ModoDoAmbiente, ModoDoProjeto};
 use crate::componentes::{Estilo, botao, dica};
 use crate::tema::{Tokens, Toque, foco, forte, media};
 
@@ -31,6 +31,17 @@ pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>) {
                 (ModoDoProjeto::Editor, "Editor", IdComando::VerEditor),
             ] {
                 if aba(ui, texto, cena.visao.modo_do_projeto == modo) {
+                    cena.pedir(Intencao::Comando(id));
+                }
+            }
+        } else if cena.sessao.ambiente_ativo().is_some() {
+            ui.separator();
+            for (modo, texto, id) in [
+                (ModoDoAmbiente::Trafego, "Tráfego", IdComando::VerTrafego),
+                (ModoDoAmbiente::Logs, "Logs", IdComando::VerLogs),
+                (ModoDoAmbiente::Testes, "Testes", IdComando::VerTestes),
+            ] {
+                if aba(ui, texto, cena.visao.modo_do_ambiente == modo) {
                     cena.pedir(Intencao::Comando(id));
                 }
             }

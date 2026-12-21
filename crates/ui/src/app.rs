@@ -1,24 +1,28 @@
 //! O aplicativo: recebe os eventos do mundo, desenha o quadro e realiza as
 //! intenções que os painéis pediram.
 
+use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use egui::{Key, Modifiers};
 use ppgs_aplicacao::{
-    Aba, ArquivoVisto, COMANDOS, Documento, Efeito, Evento, Executor, IdComando, MotorDeSandbox, Portas, Preferencias,
-    RepositorioDePreferencias, Senha, Sessao, Tema, Tom,
+    Aba, ArquivoVisto, Atualizacao, COMANDOS, Documento, Efeito, Evento, Executor, IdComando, MotorDeSandbox, Portas,
+    Preferencias, RepositorioDePreferencias, Senha, Sessao, Tema, Tom,
 };
 use ppgs_dominio::{
-    AreaDeTrabalho, Consulta, Identificador, OndeAbrir, OperacaoGit, PedidoDeSandbox, Projeto, RefInstancia,
+    AreaDeTrabalho, Consulta, Falha, Identificador, Ligacao, Lugar, OndeAbrir, OperacaoGit, PedidoDeSandbox, Projeto,
+    RefInstancia, Requisicao,
 };
 
 use crate::casca::{self, Avisos, Paleta};
 use crate::componentes::{self, Estilo};
 use crate::guarda::Guarda;
-use crate::telas::{self, Foco, Lateral, VisaoDoEditor, VisaoDoGit, VisaoDoLog};
+use crate::telas::{self, Foco, Lateral, VisaoDoEditor, VisaoDoGit, VisaoDoLog, VisaoDoTrafego};
 use crate::{fontes, tema};
 
 /// Quantos eventos aplicar por quadro, para uma enxurrada de log não travar a janela.
@@ -28,12 +32,17 @@ const EVENTOS_POR_QUADRO: usize = 5_000;
 /// segundos: eles também mudam por outros programas e pelo terminal.
 const RELER_O_PROJETO: f64 = 3.0;
 
+/// De quanto em quanto tempo ver se há uma versão nova do gerenciador, em segundos.
+const PROCURAR_ATUALIZACAO: f64 = 30.0;
+
 /// O que a raiz de composição liga à interface.
 pub struct Dependencias {
     pub portas: Portas,
     pub preferencias: Box<dyn RepositorioDePreferencias>,
-    /// Abre uma pasta ou um arquivo no programa que o sistema usa para ele.
-    pub abrir: fn(&Path) -> Result<(), String>,
+    /// Abre uma pasta, um arquivo ou um endereço no programa que o sistema usa para ele.
+    pub abrir: fn(&OsStr) -> Result<(), String>,
+    /// Passa a valer quando a janela fecha para dar lugar à versão nova.
+    pub reabrir: Arc<AtomicBool>,
     /// Mostra, o tempo todo, que nada do que aparece é de verdade.
     pub demonstracao: bool,
 }
@@ -47,6 +56,7 @@ pub enum Intencao {
     Selecionar(RefInstancia),
     Abrir(Identificador),
     AbrirProjeto(Identificador),
+    AbrirAmbiente(Identificador),
     Fechar(Aba),
     /// O diálogo de novo sandbox já com o projeto escolhido.
     NovoSandboxDe(Identificador),
@@ -79,6 +89,29 @@ pub enum Intencao {
     ResolverConflito(PathBuf, bool),
     BuscarNoProjeto(Consulta),
     SairSemSalvar,
+    InstalarAtualizacao,
+    DesistirDaAtualizacao,
+    /// A falha a provocar no ambiente aberto, ou nenhuma.
+    Provocar(Option<Falha>),
+    /// O programa do ambiente cujo log se quer ver.
+    VerPrograma(Identificador),
+    /// Onde o ambiente aberto vai rodar.
+    EscolherLugar(Lugar),
+    ApagarTrafegoConfirmado,
+    /// Fazer uma requisição no lugar de um programa do ambiente aberto.
+    Enviar(Requisicao),
+    /// Abrir uma requisição para mudar antes de enviar.
+    EditarRequisicao(Requisicao),
+    /// O diálogo que faz um cenário de uma troca gravada, pelo número dela.
+    NovoTeste(u64),
+    CriarTeste {
+        nome: String,
+        troca: u64,
+    },
+    /// Rodar só este cenário.
+    Testar(Identificador),
+    /// Algo pequeno que deu certo na própria tela.
+    Avisar(String),
 }
 
 impl Intencao {
@@ -87,6 +120,7 @@ impl Intencao {
         match aba {
             Aba::Sandbox(id) => Self::Abrir(id.clone()),
             Aba::Projeto(id) => Self::AbrirProjeto(id.clone()),
+            Aba::Ambiente(id) => Self::AbrirAmbiente(id.clone()),
         }
     }
 }
@@ -108,6 +142,15 @@ pub enum ModoDoProjeto {
     Editor,
 }
 
+/// Os modos de uma aba de ambiente.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModoDoAmbiente {
+    #[default]
+    Trafego,
+    Logs,
+    Testes,
+}
+
 pub enum Dialogo {
     NovoSandbox(PedidoDeSandbox),
     RemoverSandbox(Identificador),
@@ -124,21 +167,68 @@ pub enum Dialogo {
     IrParaLinha(String),
     FecharSemSalvar(PathBuf),
     SairSemSalvar,
+    ApagarTrafego,
+    Requisicao(RequisicaoEditada),
+    CriarTeste {
+        nome: String,
+        troca: u64,
+    },
+    /// A versão nova do gerenciador, do convite até ele reabrir.
+    Atualizar,
+}
+
+/// Uma requisição enquanto se escreve: os cabeçalhos são texto, um por linha.
+pub struct RequisicaoEditada {
+    pub requisicao: Requisicao,
+    pub cabecalhos: String,
+}
+
+impl RequisicaoEditada {
+    fn de(mut requisicao: Requisicao) -> Self {
+        let linhas = requisicao.cabecalhos.drain(..).map(|(nome, valor)| format!("{nome}: {valor}"));
+        let cabecalhos = linhas.collect::<Vec<_>>().join("\n");
+        Self { requisicao, cabecalhos }
+    }
+
+    fn nova(ligacao: &Ligacao) -> Self {
+        Self::de(Requisicao {
+            de: ligacao.de.clone(),
+            para: Some(ligacao.para.clone()),
+            metodo: "GET".into(),
+            caminho: "/".into(),
+            cabecalhos: Vec::new(),
+            corpo: String::new(),
+        })
+    }
+
+    /// Como vai ser enviada, ou qual linha dos cabeçalhos não se entende.
+    pub fn pronta(&self) -> Result<Requisicao, String> {
+        let cabecalho = |linha: &str| {
+            let (nome, valor) = linha.split_once(':').ok_or_else(|| format!("Cabeçalho {linha:?}: use Nome: valor"))?;
+            Ok::<_, String>((nome.trim().to_owned(), valor.trim().to_owned()))
+        };
+        let linhas = self.cabecalhos.lines().filter(|l| !l.trim().is_empty());
+        Ok(Requisicao { cabecalhos: linhas.map(cabecalho).collect::<Result<_, _>>()?, ..self.requisicao.clone() })
+    }
 }
 
 /// O que é só da tela: nada disto existe para a CLI.
 pub struct Visao {
     pub modo: Modo,
     pub modo_do_projeto: ModoDoProjeto,
+    pub modo_do_ambiente: ModoDoAmbiente,
     pub git: VisaoDoGit,
     pub editor: VisaoDoEditor,
     pub acoes: bool,
+    /// Os grupos do painel de ações que o usuário abriu, pelo título.
+    pub grupos_abertos: HashSet<&'static str>,
     pub detalhes: bool,
     pub paleta: Option<Paleta>,
     pub dialogo: Option<Dialogo>,
     /// O que já se digitou no pedido de senha da chave SSH.
     pub senha: String,
     pub log: VisaoDoLog,
+    pub trafego: VisaoDoTrafego,
     pub avisos: Avisos,
     pub demonstracao: bool,
 }
@@ -194,18 +284,23 @@ pub struct Gerenciador {
     preferencias: Box<dyn RepositorioDePreferencias>,
     /// Como estão no disco: só grava quando a sessão as muda.
     gravadas: Preferencias,
-    abrir: fn(&Path) -> Result<(), String>,
+    abrir: fn(&OsStr) -> Result<(), String>,
     /// Quando o projeto na tela foi relido, no relógio do egui.
     lido_em: f64,
     /// O usuário já aceitou perder o que não salvou.
     pode_sair: bool,
+    reabrir: Arc<AtomicBool>,
+    /// Quando se procurou uma versão nova, no relógio do egui.
+    procurada_em: f64,
+    /// O convite para atualizar só aparece sozinho uma vez; depois fica o botão.
+    convidou: bool,
 }
 
 impl Gerenciador {
     pub fn novo(ctx: &egui::Context, dependencias: Dependencias) -> Self {
         egui_extras::install_image_loaders(ctx);
         fontes::instalar(ctx);
-        let Dependencias { portas, preferencias, abrir, demonstracao } = dependencias;
+        let Dependencias { portas, preferencias, abrir, reabrir, demonstracao } = dependencias;
         let despertador = ctx.clone();
         let (executor, eventos) = Executor::novo(portas, move || despertador.request_repaint());
         let gravadas = preferencias.ler();
@@ -213,14 +308,17 @@ impl Gerenciador {
         let visao = Visao {
             modo: Modo::default(),
             modo_do_projeto: ModoDoProjeto::default(),
+            modo_do_ambiente: ModoDoAmbiente::default(),
             git: VisaoDoGit::default(),
             editor: VisaoDoEditor::default(),
             acoes: true,
+            grupos_abertos: HashSet::new(),
             detalhes: true,
             paleta: None,
             dialogo: None,
             senha: String::new(),
             log: VisaoDoLog::default(),
+            trafego: VisaoDoTrafego::default(),
             avisos: Avisos::default(),
             demonstracao,
         };
@@ -234,6 +332,9 @@ impl Gerenciador {
             abrir,
             lido_em: 0.0,
             pode_sair: false,
+            reabrir,
+            procurada_em: 0.0,
+            convidou: false,
             executor,
             sessao,
         };
@@ -266,7 +367,8 @@ impl Gerenciador {
             self.visao.paleta = None;
         }
         if self.visao.dialogo.is_none() && !pedindo_senha {
-            intencoes.extend(atalhos(ui.ctx(), self.visao.paleta.is_some()).map(Intencao::Comando));
+            let pedidos = atalhos(ui.ctx(), self.visao.paleta.is_some());
+            intencoes.extend(pedidos.map(|id| Intencao::Comando(self.do_atalho(id))));
         }
         let motor = Arc::clone(self.executor.motor());
         let mut cena =
@@ -284,6 +386,17 @@ impl Gerenciador {
             let efeitos = self.sessao.seguir_log_da_selecionada();
             self.realizar(efeitos);
         }
+        if self.visao.modo_do_ambiente == ModoDoAmbiente::Logs {
+            let efeitos = self.sessao.seguir_log_do_programa();
+            self.realizar(efeitos);
+        }
+    }
+
+    /// Ctrl+W fecha o que está na frente: o arquivo, se há um na tela, ou a aba.
+    fn do_atalho(&self, id: IdComando) -> IdComando {
+        let no_editor = self.visao.modo_do_projeto == ModoDoProjeto::Editor;
+        let com_arquivo = no_editor && self.sessao.editor_ativo().is_some_and(|e| e.ativo().is_some());
+        if id == IdComando::FecharArquivo && !com_arquivo { IdComando::FecharAba } else { id }
     }
 
     fn guardar_preferencias(&mut self) {
@@ -313,6 +426,30 @@ impl Gerenciador {
         ctx.request_repaint_after(Duration::from_secs_f64(RELER_O_PROJETO));
     }
 
+    /// Procura uma versão nova, convida a instalá-la e, com ela no lugar, fecha a janela para
+    /// quem a abriu abrir a outra.
+    fn cuidar_da_atualizacao(&mut self, ctx: &egui::Context) {
+        let agora = ctx.input(|i| i.time);
+        if agora - self.procurada_em >= PROCURAR_ATUALIZACAO {
+            self.procurada_em = agora;
+            self.realizar(self.sessao.procurar_atualizacao());
+        }
+        // Não interrompe quem está escrevendo ou no meio de outra escolha.
+        let livre = self.visao.dialogo.is_none() && self.visao.paleta.is_none() && !ctx.text_edit_focused();
+        let sem_senha = self.sessao.pedido_de_senha().is_none();
+        if !self.convidou && livre && sem_senha && matches!(self.sessao.atualizacao(), Atualizacao::Disponivel(_)) {
+            self.convidar_a_atualizar();
+        }
+        if self.sessao.pode_reabrir() && !self.reabrir.swap(true, Ordering::AcqRel) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn convidar_a_atualizar(&mut self) {
+        self.convidou = true;
+        self.visao.dialogo = Some(Dialogo::Atualizar);
+    }
+
     /// Segura o fechamento da janela enquanto houver algo por salvar, e pergunta.
     fn segurar_a_saida(&mut self, ctx: &egui::Context) {
         let fechando = ctx.input(|i| i.viewport().close_requested());
@@ -336,6 +473,40 @@ impl Gerenciador {
                 let efeitos = self.sessao.abrir_projeto(&id);
                 self.realizar(efeitos);
             }
+            Intencao::AbrirAmbiente(id) => {
+                let efeitos = self.sessao.abrir_ambiente(&id);
+                self.realizar(efeitos);
+            }
+            Intencao::Provocar(falha) => {
+                let efeitos = self.sessao.provocar(falha);
+                self.realizar(efeitos);
+            }
+            Intencao::EscolherLugar(lugar) => self.sessao.escolher_lugar(lugar),
+            Intencao::VerPrograma(programa) => self.sessao.escolher_programa(programa),
+            Intencao::ApagarTrafegoConfirmado => {
+                let efeitos = self.sessao.executar(IdComando::ApagarTrafego);
+                self.realizar(efeitos);
+            }
+            Intencao::Enviar(requisicao) => {
+                self.visao.modo_do_ambiente = ModoDoAmbiente::Trafego;
+                let efeitos = self.sessao.enviar_requisicao(requisicao);
+                self.realizar(efeitos);
+            }
+            Intencao::EditarRequisicao(requisicao) => {
+                self.visao.dialogo = Some(Dialogo::Requisicao(RequisicaoEditada::de(requisicao)));
+            }
+            Intencao::NovoTeste(troca) => {
+                self.visao.dialogo = Some(Dialogo::CriarTeste { nome: String::new(), troca });
+            }
+            Intencao::CriarTeste { nome, troca } => {
+                let efeitos = self.sessao.criar_teste(&nome, troca);
+                self.realizar(efeitos);
+            }
+            Intencao::Testar(cenario) => {
+                let efeitos = self.sessao.testar(Some(&cenario));
+                self.realizar(efeitos);
+            }
+            Intencao::Avisar(texto) => self.sessao.avisar(Tom::Sucesso, texto),
             Intencao::Fechar(aba) => self.sessao.fechar(&aba),
             Intencao::NovoSandboxDe(projeto) => self.abrir_novo_sandbox(Some(projeto)),
             Intencao::Criar(pedido) => {
@@ -405,13 +576,23 @@ impl Gerenciador {
                 let efeitos = self.sessao.buscar_no_projeto(consulta);
                 self.realizar(efeitos);
             }
+            Intencao::InstalarAtualizacao => {
+                let efeitos = self.sessao.instalar_atualizacao();
+                self.realizar(efeitos);
+                // A mesma janela passa a mostrar o progresso.
+                self.visao.dialogo = Some(Dialogo::Atualizar);
+            }
+            Intencao::DesistirDaAtualizacao => {
+                let efeitos = self.sessao.desistir_da_atualizacao();
+                self.realizar(efeitos);
+            }
             Intencao::SairSemSalvar => {
                 self.pode_sair = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Intencao::AbrirPorFora(caminho) => {
                 let caminho = self.sessao.projeto_ativo().map(|p| p.raiz.join(caminho));
-                if let Some(Err(erro)) = caminho.map(|c| (self.abrir)(&c)) {
+                if let Some(Err(erro)) = caminho.map(|c| (self.abrir)(c.as_os_str())) {
                     self.sessao.avisar(Tom::Erro, erro);
                 }
             }
@@ -432,6 +613,30 @@ impl Gerenciador {
                 self.visao.dialogo = self.sessao.ativo().map(|s| Dialogo::RemoverSandbox(s.id.clone()));
             }
             C::AbrirPastaDeDados => self.abrir_pasta_de_dados(),
+            C::AbrirNoNavegador => {
+                let local = self.sessao.projeto_ativo().and_then(|p| p.local.as_ref());
+                if let Some(Err(erro)) = local.and_then(|l| l.endereco()).map(|e| (self.abrir)(OsStr::new(&e))) {
+                    self.sessao.avisar(Tom::Erro, erro);
+                }
+            }
+            C::AbrirAmbiente => {
+                let endereco = self.sessao.endereco_do_ambiente().map(|(_, endereco)| endereco);
+                if let Some(Err(erro)) = endereco.map(|e| (self.abrir)(OsStr::new(&e))) {
+                    self.sessao.avisar(Tom::Erro, erro);
+                }
+            }
+            C::ApagarTrafego => self.visao.dialogo = Some(Dialogo::ApagarTrafego),
+            C::VerTrafego => self.visao.modo_do_ambiente = ModoDoAmbiente::Trafego,
+            C::EnviarRequisicao => {
+                let ligacao = self.sessao.ambiente_ativo().and_then(|a| a.ligacoes.first());
+                self.visao.dialogo = ligacao.map(|l| Dialogo::Requisicao(RequisicaoEditada::nova(l)));
+            }
+            C::VerTestes => self.ver_testes(),
+            C::ExecutarCenarios => {
+                self.ver_testes();
+                let efeitos = self.sessao.executar(id);
+                self.realizar(efeitos);
+            }
             C::IniciarLocal => {
                 self.visao.modo_do_projeto = ModoDoProjeto::Execucao;
                 match self.sessao.pergunta_de_area().cloned() {
@@ -447,7 +652,9 @@ impl Gerenciador {
             C::GuardarAlteracoes => self.visao.dialogo = Some(Dialogo::Guardar(String::new())),
             C::CancelarMerge => self.atender(ctx, Intencao::Git(OperacaoGit::CancelarMerge)),
             C::SeguirFim => {
-                if self.sessao.projeto_ativo().is_some() {
+                if self.sessao.ambiente_ativo().is_some() {
+                    self.visao.modo_do_ambiente = ModoDoAmbiente::Logs;
+                } else if self.sessao.projeto_ativo().is_some() {
                     self.visao.modo_do_projeto = ModoDoProjeto::Execucao;
                 } else {
                     self.visao.modo = Modo::Logs;
@@ -507,6 +714,7 @@ impl Gerenciador {
             C::Paleta => {
                 self.visao.paleta = if self.visao.paleta.is_some() { None } else { Some(Paleta::default()) };
             }
+            C::AtualizarGerenciador => self.convidar_a_atualizar(),
             C::AlternarTema => {
                 let escuro = tema::Tokens::de(ctx).escuro;
                 self.sessao.mudar_tema(if escuro { Tema::Claro } else { Tema::Escuro });
@@ -515,11 +723,23 @@ impl Gerenciador {
             C::Sair => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             _ => {
                 if id == C::VerLogs {
-                    self.visao.modo = Modo::Logs;
+                    if self.sessao.ambiente_ativo().is_some() {
+                        self.visao.modo_do_ambiente = ModoDoAmbiente::Logs;
+                    } else {
+                        self.visao.modo = Modo::Logs;
+                    }
                 }
                 let efeitos = self.sessao.executar(id);
                 self.realizar(efeitos);
             }
+        }
+    }
+
+    fn ver_testes(&mut self) {
+        if self.sessao.ambiente_ativo().is_some() {
+            self.visao.modo_do_ambiente = ModoDoAmbiente::Testes;
+        } else {
+            self.visao.modo = Modo::Testes;
         }
     }
 
@@ -541,7 +761,7 @@ impl Gerenciador {
             self.sessao.avisar(Tom::Neutro, motivo);
             return;
         }
-        let do_ativo = || self.sessao.ativo().map(|s| s.projeto.clone());
+        let do_ativo = || self.sessao.ativo().and_then(|s| s.projeto.clone());
         let existe = |id: &Identificador| self.sessao.projeto(id).is_some();
         let primeiro = || self.sessao.projetos().first().map(|p: &Projeto| p.id.clone());
         let projeto = projeto.or_else(do_ativo).filter(existe).or_else(primeiro);
@@ -553,7 +773,7 @@ impl Gerenciador {
     fn abrir_pasta_de_dados(&mut self) {
         let pasta = self.sessao.selecionada().and_then(|(alvo, _)| self.executor.motor().pasta_de_dados(alvo));
         let resultado = match pasta {
-            Some(pasta) => (self.abrir)(&pasta),
+            Some(pasta) => (self.abrir)(pasta.as_os_str()),
             None => Err("Esta instância não tem pasta de dados".into()),
         };
         if let Err(erro) = resultado {
@@ -601,6 +821,7 @@ fn atalhos(ctx: &egui::Context, com_paleta: bool) -> impl Iterator<Item = IdComa
 impl eframe::App for Gerenciador {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.receber(ctx);
+        self.cuidar_da_atualizacao(ctx);
         self.segurar_a_saida(ctx);
         tema::aplicar(ctx, self.sessao.preferencias().tema);
         self.visao.avisos.receber(ctx, self.sessao.tomar_avisos());

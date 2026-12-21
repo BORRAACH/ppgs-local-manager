@@ -34,7 +34,7 @@ pub fn mostrar(ui: &mut Ui, cena: &mut Cena<'_>, tela: impl FnOnce(&mut Ui, &mut
 
     let lateral = Frame::new().fill(t.painel).inner_margin(Margin::symmetric(12, 12));
     let mut acoes = cena.visao.acoes;
-    Panel::left("acoes").default_size(250.0).size_range(210.0..=340.0).frame(lateral).show_collapsible(
+    Panel::left("acoes").default_size(266.0).size_range(210.0..=340.0).frame(lateral).show_collapsible(
         ui,
         &mut acoes,
         |ui| acoes::mostrar(ui, cena),
