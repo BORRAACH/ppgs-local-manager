@@ -7,11 +7,14 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
-use ppgs_aplicacao::{Acompanhamento, ErroDoMotor, Fluxo};
+use ppgs_aplicacao::{Acompanhamento, ErroDoMotor, Fluxo, Saida};
 
 /// Uma linha sem fim não pode encher a memória.
 const MAIOR_LINHA: u64 = 64 * 1024;
+/// Nem um comando que não para de escrever.
+const MAIOR_SAIDA: usize = 1024 * 1024;
 
 pub struct Programa {
     pub executavel: PathBuf,
@@ -33,6 +36,40 @@ impl Programa {
         } else {
             Err(explicar(&String::from_utf8_lossy(&saida.stderr)))
         }
+    }
+
+    /// Roda até o fim ou até o limite, juntando as duas saídas. O código é o do comando.
+    pub fn rodar_ate(&self, args: &[String], limite: Duration) -> Result<Saida, ErroDoMotor> {
+        const OLHADA: Duration = Duration::from_millis(20);
+        let falha = |erro: io::Error| ErroDoMotor::Falha(erro.to_string());
+        let mut filho =
+            self.comando(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| sem_programa(&e))?;
+        let texto = Mutex::new(String::new());
+        let juntar = |linha: &str| {
+            let mut texto = texto.lock().unwrap_or_else(PoisonError::into_inner);
+            if texto.len() < MAIOR_SAIDA {
+                texto.push_str(linha);
+                texto.push('\n');
+            }
+        };
+        let (saida, erros) = (filho.stdout.take(), filho.stderr.take());
+        let fim = thread::scope(|escopo| {
+            escopo.spawn(|| saida.map(|s| ler_linhas(s, juntar)));
+            escopo.spawn(|| erros.map(|e| ler_linhas(e, juntar)));
+            let comeco = Instant::now();
+            loop {
+                if let Some(fim) = filho.try_wait().map_err(falha)? {
+                    return Ok(fim);
+                }
+                if comeco.elapsed() >= limite {
+                    filho.kill().and_then(|()| filho.wait()).map_err(falha)?;
+                    return Err(ErroDoMotor::Falha(format!("não terminou em {} s", limite.as_secs())));
+                }
+                thread::sleep(OLHADA);
+            }
+        })?;
+        let texto = texto.into_inner().unwrap_or_else(PoisonError::into_inner);
+        Ok(Saida { codigo: fim.code().unwrap_or(-1), texto })
     }
 
     /// `docker build`, contando cada passo. Num erro, devolve o fim da saída.

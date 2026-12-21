@@ -75,6 +75,17 @@ pub fn eventos() -> Args {
     a
 }
 
+/// O endereço da máquina em uma rede nossa, que é o da ponte.
+pub fn ponte(rede: &str) -> Args {
+    args(["network", "inspect", "--format", "{{range .IPAM.Config}}{{println .Gateway}}{{end}}", rede])
+}
+
+/// O endereço de um container na rede do sandbox dele.
+pub fn endereco(container: &str) -> Args {
+    let formato = "{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}";
+    args(["inspect", "--type", "container", "--format", formato, container])
+}
+
 pub fn logs(container: &str, desde: Option<&str>, seguir: bool) -> Args {
     let mut a = args(["logs", "--timestamps", "--tail", "5000"]);
     if seguir {
@@ -87,17 +98,15 @@ pub fn logs(container: &str, desde: Option<&str>, seguir: bool) -> Args {
     a
 }
 
-fn rotulos(a: &mut Args, sandbox: &Sandbox) {
+/// Sem projeto, é a rede de um ambiente: cada container diz o seu.
+fn rotulos(a: &mut Args, sandbox: &Sandbox, projeto: Option<&Identificador>) {
     let rede = match sandbox.rede {
         Rede::Isolada => "isolada",
         Rede::ComInternet => "internet",
     };
-    for (nome, valor) in [
-        (ROTULO, "1"),
-        (ROTULO_SANDBOX, sandbox.id.como_str()),
-        (ROTULO_PROJETO, sandbox.projeto.como_str()),
-        (ROTULO_REDE, rede),
-    ] {
+    let projeto = projeto.map(|p| (ROTULO_PROJETO, p.como_str()));
+    let fixos = [(ROTULO, "1"), (ROTULO_SANDBOX, sandbox.id.como_str()), (ROTULO_REDE, rede)];
+    for (nome, valor) in fixos.into_iter().chain(projeto) {
         a.extend(["--label".into(), format!("{nome}={valor}")]);
     }
 }
@@ -107,7 +116,7 @@ pub fn criar_rede(sandbox: &Sandbox) -> Args {
     if sandbox.rede == Rede::Isolada {
         a.push("--internal".into());
     }
-    rotulos(&mut a, sandbox);
+    rotulos(&mut a, sandbox, sandbox.projeto.as_ref());
     a.push(sandbox.id.to_string());
     a
 }
@@ -188,7 +197,8 @@ impl Execucao<'_> {
             let destino = format!("{}/{}", execucao.pasta_codigo, origem(oculto)?);
             // O que não existe não há como (nem por que) esconder.
             if real.is_dir() {
-                opcao("--mount", format!("type=tmpfs,dst={destino}"));
+                // Vazia e gravável: há programas que guardam o cache ao lado do código.
+                opcao("--mount", format!("type=tmpfs,dst={destino},tmpfs-mode=1777"));
             } else if real.exists() {
                 opcao("--mount", format!("type=bind,src=/dev/null,dst={destino},readonly"));
             }
@@ -198,7 +208,7 @@ impl Execucao<'_> {
         for (nome, valor) in &execucao.ambiente {
             opcao("--env", format!("{nome}={valor}"));
         }
-        rotulos(&mut a, sandbox);
+        rotulos(&mut a, sandbox, Some(&projeto.id));
         a.push(self.etiqueta.clone());
         a.extend(execucao.comando.iter().cloned());
         Ok(a)

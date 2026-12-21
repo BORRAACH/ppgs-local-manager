@@ -54,6 +54,7 @@ impl Cena {
             local: Some(ExecucaoLocal {
                 comando: vec!["sh".into(), "-c".into(), roteiro.into()],
                 ambiente: BTreeMap::from([("SAUDACAO".into(), "olá; echo $HOME".into())]),
+                porta: None,
                 observar: Observacao { extensoes: vec!["py".into()], ignorar: vec!["dados".into()] },
             }),
             antes_do_commit: None,

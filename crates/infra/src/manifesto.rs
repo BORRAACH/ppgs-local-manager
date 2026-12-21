@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::num::NonZeroU16;
 use std::path::{Component, Path, PathBuf};
 
 use ppgs_aplicacao::{ProjetoComDefeito, RepositorioDeProjetos};
@@ -32,6 +33,7 @@ struct LocalEscrito {
     comando: Vec<String>,
     #[serde(default)]
     ambiente: BTreeMap<String, String>,
+    porta: Option<NonZeroU16>,
     #[serde(default)]
     observar: ObservarEscrito,
 }
@@ -156,9 +158,10 @@ pub fn ler(arquivo: &Path) -> Result<Projeto, String> {
             ocultar: execucao.ocultar,
         },
         limites: Limites { memoria_mb: limites.memoria_mb, cpus: limites.cpus },
-        local: local.map(|LocalEscrito { comando, ambiente, observar }| ExecucaoLocal {
+        local: local.map(|LocalEscrito { comando, ambiente, porta, observar }| ExecucaoLocal {
             comando,
             ambiente,
+            porta: porta.map(NonZeroU16::get),
             observar: Observacao { extensoes: observar.extensoes, ignorar: observar.ignorar },
         }),
         antes_do_commit: antes_do_commit.map(|AntesDoCommitEscrito { rotulo, comando, incluir }| AntesDoCommit {
@@ -248,9 +251,12 @@ mod testes {
     }
 
     #[test]
-    fn o_manifesto_do_ppgs_system_neste_repositorio_tem_formato_valido() {
-        let arquivo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../projetos/ppgs-system/projeto.toml");
-        let texto = fs::read_to_string(arquivo).unwrap();
-        toml::from_str::<Manifesto>(&texto).unwrap();
+    fn os_manifestos_deste_repositorio_tem_formato_valido() {
+        let projetos = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../projetos");
+        for pasta in fs::read_dir(projetos).unwrap() {
+            let arquivo = pasta.unwrap().path().join(NOME_DO_ARQUIVO);
+            let lido = toml::from_str::<Manifesto>(&fs::read_to_string(&arquivo).unwrap());
+            assert!(lido.is_ok(), "{}: {:?}", arquivo.display(), lido.err());
+        }
     }
 }

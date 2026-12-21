@@ -16,5 +16,6 @@ fi
 # Os contínuos ficam abertos até serem mortos.
 case "$1" in
 logs | events) exec sleep 60 ;;
+exec) [ "$3" = demorar ] && exec sleep 60 ;;
 esac
 exit 0

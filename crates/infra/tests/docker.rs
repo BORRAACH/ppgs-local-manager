@@ -10,7 +10,9 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use ppgs_aplicacao::{ErroDoMotor, EstadoObservado, MotorDeSandbox, servicos};
-use ppgs_dominio::{Execucao, Identificador, Imagem, Limites, PedidoDeSandbox, Projeto, Rede};
+use ppgs_dominio::{
+    Execucao, Identificador, Imagem, Instancia, Limites, PedidoDeSandbox, Projeto, Rede, RefInstancia, Sandbox,
+};
 use ppgs_infra::Docker;
 
 const ROTULOS: &str =
@@ -96,7 +98,7 @@ fn a_instancia_nasce_isolada_com_codigo_somente_leitura_e_segredos_escondidos() 
     for esperado in [
         format!("src={},dst=/app,readonly", raiz.display()),
         format!("src={}/app-1/maquina-a,dst=/dados ", cena.dados().display()),
-        "type=tmpfs,dst=/app/segredos".into(),
+        "type=tmpfs,dst=/app/segredos,tmpfs-mode=1777".into(),
         "src=/dev/null,dst=/app/chave,readonly".into(),
         "--cap-drop ALL".into(),
         "--label ppgs.gerenciador=1".into(),
@@ -139,6 +141,53 @@ fn uma_instancia_que_nao_sobe_desfaz_tudo_inclusive_os_dados() {
     let erro = cena.criar(2, Rede::Isolada).unwrap_err();
     assert!(erro.to_string().contains("falta memória"));
     assert_eq!(fs::read_dir(cena.dados()).unwrap().count(), 0);
+}
+
+#[test]
+fn na_rede_de_um_ambiente_cada_container_diz_o_proprio_projeto() {
+    let cena = Cena::nova();
+    let id = |texto: &str| Identificador::novo(texto).unwrap();
+    let sandbox = Sandbox { id: id("conversa"), projeto: None, rede: Rede::Isolada, instancias: Vec::new() };
+    cena.motor.criar_sandbox(&sandbox).unwrap();
+    assert!(!cena.chamadas("network create").concat().contains("ppgs.projeto"));
+    cena.motor.criar_instancia(&cena.projeto(), &sandbox, &Instancia::nova(id("app"), id("app")), &id("app")).unwrap();
+    assert!(cena.chamadas("run").concat().contains("--label ppgs.projeto=app"));
+
+    // Desfazer para refazer não pode levar os dados junto.
+    cena.responder("ps", "aaa\n");
+    cena.motor.desfazer_instancia(&sandbox.referencia(&id("app"))).unwrap();
+    assert_eq!(cena.chamadas("rm"), ["rm --force --volumes aaa"]);
+    assert!(cena.dados().join("conversa/app").is_dir());
+}
+
+#[test]
+fn um_comando_dentro_da_instancia_devolve_o_codigo_e_nao_passa_do_limite() {
+    let cena = Cena::nova();
+    let alvo = RefInstancia { sandbox: Identificador::novo("a").unwrap(), nome: Identificador::novo("b").unwrap() };
+    cena.responder("ps", "aaa\n");
+    cena.responder("exec", "dentro\n");
+    let comando = ["ls", "a b; rm"].map(str::to_owned);
+    let saida = cena.motor.executar(&alvo, &comando, Duration::from_secs(5)).unwrap();
+    assert_eq!((saida.codigo, saida.texto.as_str()), (0, "dentro\n"));
+    assert_eq!(cena.chamadas("exec"), ["exec aaa ls a b; rm"]);
+    let erro = cena.motor.executar(&alvo, &["demorar".into()], Duration::from_millis(50)).unwrap_err();
+    assert!(erro.to_string().contains("não terminou"), "{erro}");
+}
+
+#[test]
+fn os_enderecos_vem_da_rede_e_do_container_com_o_nosso_rotulo() {
+    let cena = Cena::nova();
+    let alvo = RefInstancia { sandbox: Identificador::novo("a").unwrap(), nome: Identificador::novo("b").unwrap() };
+    assert!(cena.motor.endereco_da_maquina(&alvo.sandbox).is_err(), "a rede não existe");
+    cena.responder("network-ls", "rrr\n");
+    cena.responder("network-inspect", "fd00::1\n172.20.0.1\n");
+    assert_eq!(cena.motor.endereco_da_maquina(&alvo.sandbox).unwrap().to_string(), "172.20.0.1");
+    assert!(cena.chamadas("network ls").concat().contains("label=ppgs.gerenciador=1"));
+    cena.responder("ps", "aaa\n");
+    cena.responder("inspect", "\n");
+    assert!(cena.motor.endereco(&alvo).unwrap_err().to_string().contains("não está rodando"));
+    cena.responder("inspect", "172.20.0.2\n");
+    assert_eq!(cena.motor.endereco(&alvo).unwrap().to_string(), "172.20.0.2");
 }
 
 #[test]

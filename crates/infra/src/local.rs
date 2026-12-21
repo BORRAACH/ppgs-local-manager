@@ -4,13 +4,11 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::MetadataExt;
+use std::io::{self, ErrorKind, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -19,6 +17,7 @@ use ppgs_dominio::{AreaDeTrabalho, ExecucaoLocal, Identificador, Observacao, Pro
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde::{Deserialize, Serialize};
 
+use crate::cauda::Cauda;
 use crate::texto::sem_cores;
 
 /// Quanto esperar depois de pedir para encerrar, e depois de forçar.
@@ -26,10 +25,7 @@ const PACIENCIA: Duration = Duration::from_secs(5);
 const DEPOIS_DE_FORCAR: Duration = Duration::from_secs(2);
 /// Um log maior que isto não é continuado num reinício: começa outro.
 const MAIOR_LOG: u64 = 10 * 1024 * 1024;
-/// Quanto do fim de um log antigo mostrar ao abrir.
-const FIM_DO_LOG: u64 = 1024 * 1024;
 const MAIOR_LINHA: usize = 64 * 1024;
-const INTERVALO_DO_LOG: Duration = Duration::from_millis(200);
 
 /// O bastante para reconhecer um processo: o número sozinho é reaproveitado.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,7 +62,9 @@ fn inicio_de(pid: u32) -> Option<(u64, bool)> {
     let (_, resto) = stat.rsplit_once(')')?;
     let mut campos = resto.split_whitespace();
     let estado = campos.next()?;
-    Some((campos.nth(18)?.parse().ok()?, !matches!(estado, "Z" | "X")))
+    // A thread principal pode acabar antes das outras, que ainda seguram as portas abertas.
+    let com_threads = || fs::read_dir(format!("/proc/{pid}/task")).is_ok_and(|threads| threads.count() > 1);
+    Some((campos.nth(18)?.parse().ok()?, !matches!(estado, "Z" | "X") || com_threads()))
 }
 
 impl Processo {
@@ -295,22 +293,12 @@ impl ProcessosLocais for ProcessosNaMaquina {
         seguir: bool,
         ao_receber: Box<dyn Fn(LinhaBruta) + Send + Sync>,
     ) -> Result<Acompanhamento, String> {
-        let mut leitor = LeitorDeLog::novo(self.pasta_de(projeto).join("saida.log"), ao_receber);
-        if !seguir {
-            leitor.avancar();
-            leitor.soltar_resto();
-            return Ok(Acompanhamento::novo(|| ()));
-        }
-        let cancelado = Arc::new(AtomicBool::new(false));
-        let parar = Arc::clone(&cancelado);
-        let seguir = move || {
-            while !parar.load(Ordering::Acquire) {
-                leitor.avancar();
-                thread::sleep(INTERVALO_DO_LOG);
-            }
+        let caminho = self.pasta_de(projeto).join("saida.log");
+        let converter = move |linha: String| {
+            // A saída e os erros vão para o mesmo arquivo, na ordem em que aconteceram.
+            ao_receber(LinhaBruta { quando: None, fluxo: Fluxo::Saida, texto: sem_cores(&linha) });
         };
-        thread::Builder::new().name("log".into()).spawn(seguir).map_err(|e| e.to_string())?;
-        Ok(Acompanhamento::novo(move || cancelado.store(true, Ordering::Release)))
+        Cauda::nova(caminho, MAIOR_LINHA, Box::new(converter)).acompanhar(seguir)
     }
 }
 
@@ -330,78 +318,5 @@ fn varrer_pasta(raiz: &Path, relativa: &Path, observar: &Observacao, achados: &m
         {
             achados.insert(caminho, (dados.modified().unwrap_or(SystemTime::UNIX_EPOCH), dados.len()));
         }
-    }
-}
-
-/// Lê um arquivo que cresce e que pode ser trocado por outro.
-struct LeitorDeLog {
-    caminho: PathBuf,
-    aberto: Option<(u64, File)>,
-    /// O começo de uma linha que ainda não terminou.
-    resto: Vec<u8>,
-    /// Descarta até a próxima quebra: a leitura começou no meio de uma linha.
-    no_meio: bool,
-    primeira_vez: bool,
-    ao_receber: Box<dyn Fn(LinhaBruta) + Send + Sync>,
-}
-
-impl LeitorDeLog {
-    fn novo(caminho: PathBuf, ao_receber: Box<dyn Fn(LinhaBruta) + Send + Sync>) -> Self {
-        Self { caminho, aberto: None, resto: Vec::new(), no_meio: false, primeira_vez: true, ao_receber }
-    }
-
-    /// Entrega o que chegou desde a última vez.
-    fn avancar(&mut self) {
-        let atual = fs::metadata(&self.caminho).ok().map(|m| m.ino());
-        if let Some((numero, _)) = &self.aberto
-            && atual != Some(*numero)
-        {
-            // Outro início: termina de ler o antigo antes de passar ao novo.
-            self.ler_tudo();
-            self.soltar_resto();
-            self.aberto = None;
-        }
-        if self.aberto.is_none() && atual.is_some() {
-            self.abrir();
-        }
-        self.ler_tudo();
-    }
-
-    fn abrir(&mut self) {
-        let Ok(mut arquivo) = File::open(&self.caminho) else { return };
-        let Ok(dados) = arquivo.metadata() else { return };
-        if std::mem::take(&mut self.primeira_vez) && dados.len() > FIM_DO_LOG {
-            self.no_meio = arquivo.seek(SeekFrom::Start(dados.len() - FIM_DO_LOG)).is_ok();
-        }
-        self.aberto = Some((dados.ino(), arquivo));
-    }
-
-    fn ler_tudo(&mut self) {
-        let mut pedaco = vec![0; 32 * 1024];
-        loop {
-            let Some((_, arquivo)) = &mut self.aberto else { return };
-            let lidos = match arquivo.read(&mut pedaco) {
-                Ok(0) | Err(_) => return,
-                Ok(lidos) => lidos,
-            };
-            for byte in pedaco.iter().take(lidos) {
-                if *byte == b'\n' || self.resto.len() >= MAIOR_LINHA {
-                    self.soltar_resto();
-                }
-                if *byte != b'\n' {
-                    self.resto.push(*byte);
-                }
-            }
-        }
-    }
-
-    fn soltar_resto(&mut self) {
-        let linha = std::mem::take(&mut self.resto);
-        if std::mem::take(&mut self.no_meio) || linha.is_empty() {
-            return;
-        }
-        let texto = sem_cores(&String::from_utf8_lossy(&linha));
-        // A saída e os erros vão para o mesmo arquivo, na ordem em que aconteceram.
-        (self.ao_receber)(LinhaBruta { quando: None, fluxo: Fluxo::Saida, texto });
     }
 }

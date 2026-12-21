@@ -1,6 +1,8 @@
 //! Lê o que o Docker responde. Uma linha que não dá para entender é ignorada com
 //! aviso no log: um container estranho não pode esconder os outros.
 
+use std::net::Ipv4Addr;
+
 use crate::texto::sem_cores;
 use ppgs_aplicacao::{EstadoObservado, Fluxo, InstanciaObservada, LinhaBruta, SandboxObservado};
 use ppgs_dominio::{Identificador, Rede};
@@ -37,7 +39,7 @@ fn rotulo<'a>(rotulos: &'a str, nome: &str) -> Option<&'a str> {
 fn sandbox(rotulos: &str) -> Option<SandboxObservado> {
     Some(SandboxObservado {
         id: Identificador::novo(rotulo(rotulos, ROTULO_SANDBOX)?).ok()?,
-        projeto: Identificador::novo(rotulo(rotulos, ROTULO_PROJETO)?).ok()?,
+        projeto: rotulo(rotulos, ROTULO_PROJETO).and_then(|p| Identificador::novo(p).ok()),
         rede: if rotulo(rotulos, ROTULO_REDE) == Some("internet") { Rede::ComInternet } else { Rede::Isolada },
         instancias: Vec::new(),
     })
@@ -57,7 +59,9 @@ pub fn containers(saida: &str) -> Vec<(SandboxObservado, InstanciaObservada)> {
                 // running, paused, restarting e removing: o processo ainda está lá.
                 _ => EstadoObservado::Rodando,
             };
-            Some((sandbox(&c.labels)?, InstanciaObservada { nome, estado }))
+            let sandbox = sandbox(&c.labels)?;
+            let projeto = sandbox.projeto.clone()?;
+            Some((sandbox, InstanciaObservada { nome, projeto, estado }))
         })
         .collect()
 }
@@ -69,6 +73,11 @@ fn codigo_de_saida(status: &str) -> i32 {
         .and_then(|(_, resto)| resto.split_once(')'))
         .and_then(|(codigo, _)| codigo.parse().ok())
         .unwrap_or(-1)
+}
+
+/// O primeiro endereço IPv4 de uma resposta com um por linha.
+pub fn ipv4(saida: &str) -> Option<Ipv4Addr> {
+    saida.split_whitespace().find_map(|texto| texto.parse().ok())
 }
 
 /// Separa a data que `--timestamps` põe na frente de cada linha.

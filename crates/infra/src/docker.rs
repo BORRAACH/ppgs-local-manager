@@ -10,14 +10,18 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io::ErrorKind;
+use std::net::Ipv4Addr;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
+use std::time::Duration;
 
-use ppgs_aplicacao::{Acompanhamento, ErroDoMotor, Fluxo, LinhaBruta, MotorDeSandbox, SandboxObservado};
+use ppgs_aplicacao::{Acompanhamento, ErroDoMotor, Fluxo, LinhaBruta, MotorDeSandbox, Saida, SandboxObservado};
 use ppgs_dominio::{Identificador, Instancia, Projeto, RefInstancia, Sandbox};
 
 use argumentos::Dono;
 use processo::Programa;
+
+use crate::pastas;
 
 pub struct Docker {
     programa: Programa,
@@ -107,11 +111,21 @@ impl MotorDeSandbox for Docker {
         self.programa.rodar(&argumentos::criar_rede(sandbox)).map(|_| ())
     }
 
-    fn criar_instancia(&self, projeto: &Projeto, sandbox: &Sandbox, instancia: &Instancia) -> Result<(), ErroDoMotor> {
+    fn preparar_dados(&self, alvo: &RefInstancia, arquivos: &[(PathBuf, String)]) -> Result<(), ErroDoMotor> {
+        pastas::semear(&self.pasta(alvo), arquivos).map_err(ErroDoMotor::Falha)
+    }
+
+    fn criar_instancia(
+        &self,
+        projeto: &Projeto,
+        sandbox: &Sandbox,
+        instancia: &Instancia,
+        dono: &Identificador,
+    ) -> Result<(), ErroDoMotor> {
         let alvo = sandbox.referencia(&instancia.nome);
-        let pasta = self.pasta(&alvo);
+        let pasta = self.pasta(&sandbox.referencia(dono));
         fs::create_dir_all(pasta.join(argumentos::CASA)).map_err(|e| falha("pasta de dados", e))?;
-        let dono = fs::metadata(&pasta).map_err(|e| falha("pasta de dados", e))?;
+        let posse = fs::metadata(&pasta).map_err(|e| falha("pasta de dados", e))?;
         let etiqueta = argumentos::etiqueta_da_imagem(projeto).map_err(|e| falha("imagem", e))?;
         let args = argumentos::Execucao {
             projeto,
@@ -119,8 +133,8 @@ impl MotorDeSandbox for Docker {
             alvo: &alvo,
             etiqueta,
             pasta: &pasta,
-            uid: dono.uid(),
-            gid: dono.gid(),
+            uid: posse.uid(),
+            gid: posse.gid(),
         }
         .montar()?;
         self.programa.rodar(&args).map(|_| ()).inspect_err(|_| {
@@ -131,12 +145,35 @@ impl MotorDeSandbox for Docker {
         })
     }
 
+    fn desfazer_instancia(&self, alvo: &RefInstancia) -> Result<(), ErroDoMotor> {
+        self.remover_containers(Dono::Instancia(alvo))
+    }
+
+    fn endereco_da_maquina(&self, sandbox: &Identificador) -> Result<Ipv4Addr, ErroDoMotor> {
+        let redes = self.programa.rodar(&argumentos::ids_de_redes(sandbox))?;
+        let rede = redes.split_whitespace().next();
+        let rede = rede.ok_or_else(|| ErroDoMotor::Falha(format!("a rede de {sandbox} não existe mais no Docker")))?;
+        respostas::ipv4(&self.programa.rodar(&argumentos::ponte(rede))?)
+            .ok_or_else(|| ErroDoMotor::Falha(format!("a rede de {sandbox} não tem endereço IPv4")))
+    }
+
+    fn endereco(&self, alvo: &RefInstancia) -> Result<Ipv4Addr, ErroDoMotor> {
+        respostas::ipv4(&self.programa.rodar(&argumentos::endereco(&self.container(alvo)?))?)
+            .ok_or_else(|| ErroDoMotor::Falha(format!("{alvo} não está rodando")))
+    }
+
     fn iniciar(&self, alvo: &RefInstancia) -> Result<(), ErroDoMotor> {
         self.programa.rodar(&["start".into(), self.container(alvo)?]).map(|_| ())
     }
 
     fn parar(&self, alvo: &RefInstancia) -> Result<(), ErroDoMotor> {
         self.programa.rodar(&["stop".into(), "-t".into(), "10".into(), self.container(alvo)?]).map(|_| ())
+    }
+
+    fn executar(&self, alvo: &RefInstancia, comando: &[String], limite: Duration) -> Result<Saida, ErroDoMotor> {
+        let mut args = vec!["exec".to_owned(), self.container(alvo)?];
+        args.extend(comando.iter().cloned());
+        self.programa.rodar_ate(&args, limite)
     }
 
     fn remover_sandbox(&self, id: &Identificador) -> Result<(), ErroDoMotor> {
